@@ -1707,3 +1707,93 @@ fn madeira_em_etapas_ate_guajara_termina_com_ouro() {
     assert!(estendido, "a extensão foi construída");
     assert_eq!(fim, 3, "terminou com ouro");
 }
+
+/// Capítulo 9 ("O vale do Rio Doce", `FDB_VITORIA_MP2`): estação junto ao porto, no lado
+/// continental da baía de Vitória, e em Colatina junto à fazenda; trilho e um trem até o fim de
+/// 1910 (D-116, D-121).
+#[test]
+fn vitoria_porto_colatina_com_trem_termina_com_medalha() {
+    let Some(mut s) = state_de("FDB_VITORIA_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_VITORIA_MP2 missing; skipping");
+        return;
+    };
+    assert_eq!(s.date_ym().0, 1903, "o capítulo começa em 1903");
+    s.found_with_defaults("Vitória a Minas");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let capital = caixa(&s);
+    // O porto fica no tile (119, 142) (forma 87, D-120).
+    let porto = station_near(&mut s, 118, 140);
+    let colatina = estacao_na_borda(&mut s, "Colatina");
+    let apos_estacoes = caixa(&s);
+    assert!(s.show_tool("track", Some(porto), Some(colatina)));
+    let plano = game(&s).build.plan.clone().expect("plano");
+    assert!(plano.error.is_none(), "{:?}", plano.error);
+    s.apply_tool();
+    eprintln!(
+        "capital {capital:.0}; estações {:.0}; trilho {:.0}; sobra {:.0}",
+        capital - apos_estacoes,
+        apos_estacoes - caixa(&s),
+        caixa(&s)
+    );
+    for e in oferta_das_estacoes(&s) {
+        eprintln!("{e}");
+    }
+    let (cargas, fim) = operar_com_um_trem(&mut s, co, (1911, 1));
+    eprintln!(
+        "fim em {:?}: estado {fim}; cargas {cargas}; var1 {}",
+        s.date_ym(),
+        company_var1(&s)
+    );
+    assert_eq!(company_var1(&s), 1, "a regra do prazo disparou");
+    assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
+}
+
+/// Capítulo 9, ouro: porto–Colatina no início e, em 1905, a extensão até Aimorés (com uma
+/// debênture e torres); um segundo trem na via única longa rendeu menos (D-116, D-121).
+#[test]
+fn vitoria_em_etapas_ate_aimores_termina_com_ouro() {
+    let Some(mut s) = state_de("FDB_VITORIA_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_VITORIA_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("Vitória a Minas");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let porto = station_near(&mut s, 118, 140);
+    let colatina = estacao_na_borda(&mut s, "Colatina");
+    assert!(s.show_tool("track", Some(porto), Some(colatina)));
+    s.apply_tool();
+    let mut estendido = false;
+    let (cargas, fim) = operar_com_um_trem_e(&mut s, co, (1911, 1), |s| {
+        if !estendido && s.date_ym() >= (1905, 1) {
+            s.fin_act(super::dialogs::fin::FinAct::Bond, co);
+            let _ = s.fin_activated(super::dialogs::fin::A_FIN_OK);
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            let aimores = estacao_na_borda(s, "Aimorés");
+            let antes = caixa(s);
+            assert!(s.show_tool("track", Some(colatina), Some(aimores)));
+            let plano = game(s).build.plan.clone().expect("plano");
+            assert!(plano.error.is_none(), "Aimorés: {:?}", plano.error);
+            s.apply_tool();
+            torres(s, aimores);
+            eprintln!(
+                "trilho até Aimorés: {:.0}; caixa {:.0}",
+                antes - caixa(s),
+                caixa(s)
+            );
+            estendido = true;
+        }
+    });
+    eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
+    assert!(estendido, "a extensão foi construída");
+    assert_eq!(fim, 3, "terminou com ouro");
+}
