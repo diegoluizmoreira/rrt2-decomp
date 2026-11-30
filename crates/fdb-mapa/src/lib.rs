@@ -136,10 +136,35 @@ pub struct Mapa {
 
 #[derive(Debug, Deserialize)]
 pub struct Relevo {
-    pub arquivo: String,
-    pub lat_norte: f64,
-    pub lon_oeste: f64,
+    /// Um bloco, com o canto noroeste em `lat_norte`/`lon_oeste`.
+    pub arquivo: Option<String>,
+    /// Vários blocos vizinhos (mosaico); o canto de cada um vem do nome SRTM.
+    #[serde(default)]
+    pub arquivos: Vec<String>,
+    pub lat_norte: Option<f64>,
+    pub lon_oeste: Option<f64>,
     pub amostras: usize,
+}
+
+impl Relevo {
+    /// `(arquivo, lat_norte, lon_oeste)` de cada bloco a ler.
+    pub fn blocos(&self) -> anyhow::Result<Vec<(String, f64, f64)>> {
+        match (&self.arquivo, self.arquivos.is_empty()) {
+            (Some(a), true) => {
+                let canto = match (self.lat_norte, self.lon_oeste) {
+                    (Some(la), Some(lo)) => (la, lo),
+                    _ => canto_do_bloco(a)?,
+                };
+                Ok(vec![(a.clone(), canto.0, canto.1)])
+            }
+            (None, false) => self
+                .arquivos
+                .iter()
+                .map(|a| canto_do_bloco(a).map(|(la, lo)| (a.clone(), la, lo)))
+                .collect(),
+            _ => anyhow::bail!("[relevo]: use `arquivo` ou `arquivos`, não os dois nem nenhum"),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -221,16 +246,39 @@ impl Mapa {
 
 // ---- relevo SRTM -----------------------------------------------------------------------------
 
-/// Bloco SRTM (`.hgt`): `n × n` amostras i16 big-endian, linha 0 = borda norte.
+/// Relevo SRTM: um bloco (`.hgt`, `n × n` amostras i16 big-endian, linha 0 = borda norte) ou um
+/// mosaico de blocos vizinhos ([`Srtm::mosaico`]), numa grade de `linhas × colunas` amostras com
+/// `n − 1` amostras por grau.
 pub struct Srtm {
+    /// Amostras por lado de um bloco (3601 no SRTM 1″).
     pub n: usize,
     pub lat_norte: f64,
     pub lon_oeste: f64,
+    pub linhas: usize,
+    pub colunas: usize,
     pub alt: Vec<i16>,
 }
 
 /// Valor de vazio do SRTM.
 pub const VAZIO: i16 = -32768;
+
+/// Canto noroeste `(lat_norte, lon_oeste)` de um bloco pelo nome SRTM (`S23W044…` cobre
+/// −23..−22 de latitude e −44..−43 de longitude).
+pub fn canto_do_bloco(nome: &str) -> anyhow::Result<(f64, f64)> {
+    let b = nome.as_bytes();
+    anyhow::ensure!(
+        b.len() >= 7
+            && matches!(b[0], b'N' | b'S')
+            && matches!(b[3], b'E' | b'W')
+            && b[1..3].iter().chain(&b[4..7]).all(u8::is_ascii_digit),
+        "nome de bloco SRTM inválido: {nome} (esperado como S23W044.hgt.gz)"
+    );
+    let lat: f64 = nome[1..3].parse()?;
+    let lon: f64 = nome[4..7].parse()?;
+    let lat_sul = if b[0] == b'S' { -lat } else { lat };
+    let lon_oeste = if b[3] == b'W' { -lon } else { lon };
+    Ok((lat_sul + 1.0, lon_oeste))
+}
 
 impl Srtm {
     pub fn de_bytes(raw: &[u8], n: usize, lat_norte: f64, lon_oeste: f64) -> anyhow::Result<Srtm> {
@@ -245,24 +293,81 @@ impl Srtm {
             n,
             lat_norte,
             lon_oeste,
+            linhas: n,
+            colunas: n,
+            alt,
+        })
+    }
+
+    /// Junta blocos vizinhos de 1° num retângulo. Blocos vizinhos repetem a linha/coluna da
+    /// borda comum; a grade final tem `k·(n − 1) + 1` amostras por lado. Todos os blocos do
+    /// retângulo precisam estar presentes e ter o mesmo `n`.
+    pub fn mosaico(blocos: Vec<Srtm>) -> anyhow::Result<Srtm> {
+        anyhow::ensure!(!blocos.is_empty(), "mosaico sem blocos");
+        let n = blocos[0].n;
+        anyhow::ensure!(
+            blocos
+                .iter()
+                .all(|b| b.n == n && b.linhas == n && b.colunas == n),
+            "mosaico: blocos de tamanhos diferentes"
+        );
+        let norte = blocos.iter().map(|b| b.lat_norte).fold(f64::MIN, f64::max);
+        let oeste = blocos.iter().map(|b| b.lon_oeste).fold(f64::MAX, f64::min);
+        let sul = blocos
+            .iter()
+            .map(|b| b.lat_norte - 1.0)
+            .fold(f64::MAX, f64::min);
+        let leste = blocos
+            .iter()
+            .map(|b| b.lon_oeste + 1.0)
+            .fold(f64::MIN, f64::max);
+        let (kl, kc) = (
+            (norte - sul).round() as usize,
+            (leste - oeste).round() as usize,
+        );
+        anyhow::ensure!(
+            blocos.len() == kl * kc,
+            "mosaico: {} bloco(s) para um retângulo de {kl}×{kc}",
+            blocos.len()
+        );
+        let p = n - 1;
+        let (linhas, colunas) = (kl * p + 1, kc * p + 1);
+        let mut alt = vec![VAZIO; linhas * colunas];
+        let mut visto = vec![false; kl * kc];
+        for b in &blocos {
+            let bl = (norte - b.lat_norte).round() as usize;
+            let bc = (b.lon_oeste - oeste).round() as usize;
+            anyhow::ensure!(!visto[bl * kc + bc], "mosaico: bloco repetido");
+            visto[bl * kc + bc] = true;
+            for l in 0..n {
+                let dst = (bl * p + l) * colunas + bc * p;
+                alt[dst..dst + n].copy_from_slice(&b.alt[l * n..(l + 1) * n]);
+            }
+        }
+        Ok(Srtm {
+            n,
+            lat_norte: norte,
+            lon_oeste: oeste,
+            linhas,
+            colunas,
             alt,
         })
     }
 
     fn em(&self, lin: usize, col: usize) -> f64 {
-        let v = self.alt[lin.min(self.n - 1) * self.n + col.min(self.n - 1)];
+        let v = self.alt[lin.min(self.linhas - 1) * self.colunas + col.min(self.colunas - 1)];
         if v == VAZIO { 0.0 } else { f64::from(v) }
     }
 
-    /// Altitude (m) por interpolação bilinear; fora do bloco → erro.
+    /// Altitude (m) por interpolação bilinear; fora da grade → erro.
     pub fn altitude(&self, lat: f64, lon: f64) -> anyhow::Result<f64> {
         let passo = 1.0 / (self.n - 1) as f64;
         let lin = (self.lat_norte - lat) / passo;
         let col = (lon - self.lon_oeste) / passo;
-        let lim = (self.n - 1) as f64;
         anyhow::ensure!(
-            (0.0..=lim).contains(&lin) && (0.0..=lim).contains(&col),
-            "({lat}, {lon}) fora do bloco SRTM"
+            (0.0..=(self.linhas - 1) as f64).contains(&lin)
+                && (0.0..=(self.colunas - 1) as f64).contains(&col),
+            "({lat}, {lon}) fora do relevo SRTM"
         );
         let (l0, c0) = (lin.floor() as usize, col.floor() as usize);
         let (fl, fc) = (lin - l0 as f64, col - c0 as f64);
@@ -272,23 +377,23 @@ impl Srtm {
     }
 
     /// Média das amostras numa janela de `dlat × dlon` graus centrada em `(lat, lon)` (recortada
-    /// ao bloco). O SRTM é um modelo de *superfície* (copa das árvores, prédios): a média sobre a
+    /// à grade). O SRTM é um modelo de *superfície* (copa das árvores, prédios): a média sobre a
     /// área que um canto do mapa representa tira esse ruído, que viraria rampa artificial.
     pub fn altitude_media(&self, lat: f64, lon: f64, dlat: f64, dlon: f64) -> f64 {
         let passo = 1.0 / (self.n - 1) as f64;
-        let lim = (self.n - 1) as f64;
+        let (ll, lc) = ((self.linhas - 1) as f64, (self.colunas - 1) as f64);
         let l0 = ((self.lat_norte - (lat + dlat / 2.0)) / passo)
             .round()
-            .clamp(0.0, lim) as usize;
+            .clamp(0.0, ll) as usize;
         let l1 = ((self.lat_norte - (lat - dlat / 2.0)) / passo)
             .round()
-            .clamp(0.0, lim) as usize;
+            .clamp(0.0, ll) as usize;
         let c0 = ((lon - dlon / 2.0 - self.lon_oeste) / passo)
             .round()
-            .clamp(0.0, lim) as usize;
+            .clamp(0.0, lc) as usize;
         let c1 = ((lon + dlon / 2.0 - self.lon_oeste) / passo)
             .round()
-            .clamp(0.0, lim) as usize;
+            .clamp(0.0, lc) as usize;
         let (mut soma, mut n) = (0.0, 0usize);
         for l in l0..=l1 {
             for c in c0..=c1 {
@@ -435,6 +540,73 @@ mod tests {
         assert_eq!(d.altitude(-23.0, -43.0).unwrap(), 30.0);
         assert!(d.altitude(-23.1, -43.0).is_err());
         assert!(Srtm::de_bytes(&raw[..10], 3, 0.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn canto_do_bloco_pelo_nome() {
+        assert_eq!(canto_do_bloco("S23W044.hgt.gz").unwrap(), (-22.0, -44.0));
+        assert_eq!(canto_do_bloco("S09W035.hgt.gz").unwrap(), (-8.0, -35.0));
+        assert_eq!(canto_do_bloco("N01E010.hgt").unwrap(), (2.0, 10.0));
+        assert!(canto_do_bloco("bloco.hgt").is_err());
+    }
+
+    /// Bloco 3×3 com todas as amostras iguais a `v`.
+    fn bloco(v: i16, lat_norte: f64, lon_oeste: f64) -> Srtm {
+        let raw: Vec<u8> = std::iter::repeat_n(v.to_be_bytes(), 9).flatten().collect();
+        Srtm::de_bytes(&raw, 3, lat_norte, lon_oeste).unwrap()
+    }
+
+    #[test]
+    fn mosaico_junta_blocos_vizinhos() {
+        // 2×2 blocos de 1°: noroeste 10, nordeste 20, sudoeste 30, sudeste 40.
+        let d = Srtm::mosaico(vec![
+            bloco(40, -8.0, -35.0),
+            bloco(10, -7.0, -36.0),
+            bloco(30, -8.0, -36.0),
+            bloco(20, -7.0, -35.0),
+        ])
+        .unwrap();
+        assert_eq!((d.linhas, d.colunas), (5, 5));
+        assert_eq!((d.lat_norte, d.lon_oeste), (-7.0, -36.0));
+        assert_eq!(d.altitude(-7.25, -35.75).unwrap(), 10.0);
+        assert_eq!(d.altitude(-7.25, -34.25).unwrap(), 20.0);
+        assert_eq!(d.altitude(-8.75, -35.75).unwrap(), 30.0);
+        assert_eq!(d.altitude(-8.75, -34.25).unwrap(), 40.0);
+        // a borda comum é a do bloco que vem depois na grade (leste/sul)
+        assert!((d.altitude(-7.25, -35.0).unwrap() - 20.0).abs() < 1e-9);
+        assert!(d.altitude(-9.5, -35.0).is_err(), "fora do mosaico");
+        // falta um bloco do retângulo; bloco repetido
+        assert!(Srtm::mosaico(vec![bloco(1, -7.0, -36.0), bloco(2, -8.0, -35.0)]).is_err());
+        assert!(Srtm::mosaico(vec![bloco(1, -7.0, -36.0), bloco(2, -7.0, -36.0)]).is_err());
+    }
+
+    #[test]
+    fn relevo_um_bloco_ou_varios() {
+        let r = |s: &str| toml::from_str::<Relevo>(s).unwrap().blocos();
+        assert_eq!(
+            r("arquivo = \"S23W044.hgt.gz\"
+lat_norte = -22.0
+lon_oeste = -44.0
+amostras = 3601")
+            .unwrap(),
+            vec![("S23W044.hgt.gz".to_owned(), -22.0, -44.0)]
+        );
+        assert_eq!(
+            r("arquivos = [\"S09W036.hgt.gz\", \"S09W035.hgt.gz\"]
+amostras = 3601")
+            .unwrap(),
+            vec![
+                ("S09W036.hgt.gz".to_owned(), -8.0, -36.0),
+                ("S09W035.hgt.gz".to_owned(), -8.0, -35.0)
+            ]
+        );
+        assert!(r("amostras = 3601").is_err());
+        assert!(
+            r("arquivo = \"S23W044.hgt.gz\"
+arquivos = [\"S09W035.hgt.gz\"]
+amostras = 3601")
+            .is_err()
+        );
     }
 
     #[test]

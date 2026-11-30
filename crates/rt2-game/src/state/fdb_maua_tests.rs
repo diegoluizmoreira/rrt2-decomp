@@ -784,3 +784,85 @@ fn dpii_com_trem_corte_queimados_termina_com_medalha() {
     assert!(cargas > 0, "o trem transportou cargas");
     assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
 }
+
+/// Capítulo 3 ("O açúcar de Pernambuco", `FDB_RECIFE_MP2`): estação de Cinco Pontas junto ao
+/// porto e a do Cabo junto ao engenho, trilho antes de fevereiro de 1858 — a regra da
+/// inauguração marca a variável e, sem trem, o capítulo termina em dezembro de 1862 com bronze.
+#[test]
+fn recife_cinco_pontas_cabo_no_prazo_dispara_a_regra_e_o_bronze() {
+    let Some(mut s) = state_de("FDB_RECIFE_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_RECIFE_MP2 missing; skipping");
+        return;
+    };
+    assert_eq!(s.date_ym().0, 1855, "o capítulo começa em 1855");
+    s.found_with_defaults("Recife and São Francisco");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let capital = caixa(&s);
+    let (px, py) = place(&s, "Cinco Pontas");
+    let (cx, cy) = place(&s, "Cabo");
+    // O porto (forma 87) fica 5 tiles a leste de Cinco Pontas; clicando 5 a leste e 1 ao norte, a
+    // estação (âncora 2 tiles a noroeste do clique) pega o porto no raio.
+    let a = station_near(&mut s, px + 5, py - 1);
+    let b = station_near(&mut s, cx, cy);
+    let apos_estacoes = caixa(&s);
+    assert!(s.show_tool("track", Some(a), Some(b)));
+    let plano = game(&s).build.plan.clone().expect("um plano de trilho");
+    assert!(
+        plano.error.is_none(),
+        "trilho Cinco Pontas–Cabo: {:?}",
+        plano.error
+    );
+    s.apply_tool();
+    let apos_trilho = caixa(&s);
+    eprintln!(
+        "capital {capital:.0}; estações {a:?} {b:?} custaram {:.0}; trilho {:.0}; sobra {apos_trilho:.0}",
+        capital - apos_estacoes,
+        apos_estacoes - apos_trilho
+    );
+    assert!(
+        apos_trilho > 0.0,
+        "a empresa ainda pode comprar um trem (caixa > 0)"
+    );
+    for linha in oferta_das_estacoes(&s) {
+        eprintln!("  {linha}");
+    }
+    while s.date_ym() < (1855, 3) {
+        s.advance_days(28);
+    }
+    assert_eq!(company_var1(&s), 1, "regra da inauguração disparou");
+    while s.date_ym() < (1863, 1) && st_u8(&s, GAME_OVER) == 0 {
+        s.advance_days(28);
+    }
+    let fim = st_u8(&s, GAME_OVER);
+    eprintln!("fim de jogo em {:?}: estado {fim}", s.date_ym());
+    assert_eq!(fim, 1, "sem carga: bronze");
+}
+
+/// Capítulo 3 com um trem na linha Cinco Pontas–Cabo (açúcar do engenho para o porto): mede as
+/// cargas até dezembro de 1862 e confere que termina com medalha (balanceamento, D-052).
+#[test]
+fn recife_com_trem_cinco_pontas_cabo_termina_com_medalha() {
+    let Some(mut s) = state_de("FDB_RECIFE_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_RECIFE_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("Recife and São Francisco");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let (px, py) = place(&s, "Cinco Pontas");
+    let (cx, cy) = place(&s, "Cabo");
+    let a = station_near(&mut s, px + 5, py - 1);
+    let b = station_near(&mut s, cx, cy);
+    assert!(s.show_tool("track", Some(a), Some(b)));
+    s.apply_tool();
+    let (cargas, fim) = operar_com_um_trem(&mut s, co, (1863, 1));
+    eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
+    assert!(cargas > 0, "o trem transportou cargas");
+    assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
+}

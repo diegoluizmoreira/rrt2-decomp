@@ -77,12 +77,26 @@ fn main() -> anyhow::Result<()> {
     );
 
     // 1. Relevo nos cantos e imagem de alturas.
-    let dem = Srtm::de_bytes(
-        &ler_dem(&a.dem, &r.relevo.arquivo)?,
-        r.relevo.amostras,
-        r.relevo.lat_norte,
-        r.relevo.lon_oeste,
-    )?;
+    let mut blocos = Vec::new();
+    for (arquivo, lat_norte, lon_oeste) in r.relevo.blocos()? {
+        blocos.push(Srtm::de_bytes(
+            &ler_dem(&a.dem, &arquivo)?,
+            r.relevo.amostras,
+            lat_norte,
+            lon_oeste,
+        )?);
+    }
+    let dem = if blocos.len() == 1 {
+        blocos.pop().expect("um bloco")
+    } else {
+        let n = blocos.len();
+        let d = Srtm::mosaico(blocos)?;
+        println!(
+            "relevo: mosaico de {n} blocos, {}x{} amostras a partir de ({}, {})",
+            d.linhas, d.colunas, d.lat_norte, d.lon_oeste
+        );
+        d
+    };
     // Ponto (bilinear) decide água; média da área de um tile dá o relevo (sem ruído de copa).
     let alt_ponto = altitudes_dos_cantos(m, &dem)?;
     let alt = altitudes_medias_dos_cantos(m, &dem, &alt_ponto);
