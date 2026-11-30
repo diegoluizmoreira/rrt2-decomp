@@ -100,6 +100,16 @@ impl TcpTransport {
     }
 }
 
+/// The loopback address of the same family for `0.0.0.0` / `::`, any other address unchanged.
+fn unspecified_to_loopback(ip: std::net::IpAddr) -> std::net::IpAddr {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    match ip {
+        IpAddr::V4(v) if v.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(v) if v.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        other => other,
+    }
+}
+
 impl Drop for TcpTransport {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -118,11 +128,14 @@ impl Transport for TcpTransport {
     }
 
     fn connect(&mut self, addr: &str) -> Result<LinkId, NetError> {
-        let sa = addr
+        let mut sa = addr
             .to_socket_addrs()
             .map_err(|e| NetError::Transport(format!("{addr}: {e}")))?
             .next()
             .ok_or_else(|| NetError::Transport(format!("{addr}: no address")))?;
+        // A host bound to `0.0.0.0` reports that address; Linux routes a connect to it to the
+        // loopback, Windows refuses it (WSAEADDRNOTAVAIL). Do what Linux does on every OS.
+        sa.set_ip(unspecified_to_loopback(sa.ip()));
         let s = TcpStream::connect_timeout(&sa, Duration::from_secs(5))
             .map_err(|e| NetError::Transport(format!("{addr}: {e}")))?;
         let _ = s.set_nodelay(true);
@@ -213,5 +226,29 @@ mod tests {
         assert_eq!(wait(&mut b, 1), vec![TransportEvent::Data(lb, big)]);
         b.close(lb);
         assert_eq!(wait(&mut a, 1), vec![TransportEvent::Closed(la)]);
+    }
+
+    #[test]
+    fn a_host_bound_to_every_interface_accepts_its_reported_address() {
+        // The lobby hosts on 0.0.0.0 and shows `local_addr` ("0.0.0.0:port"); joining that
+        // string must work on Windows too, where 0.0.0.0 is not a valid destination.
+        let mut a = TcpTransport::listen("0.0.0.0:0").unwrap();
+        let mut b = TcpTransport::listen("127.0.0.1:0").unwrap();
+        assert!(a.local_addr().starts_with("0.0.0.0:"));
+        b.connect(&a.local_addr()).unwrap();
+        assert!(matches!(wait(&mut a, 1)[..], [TransportEvent::Opened(_)]));
+    }
+
+    #[test]
+    fn only_unspecified_addresses_map_to_the_loopback() {
+        use std::net::IpAddr;
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(unspecified_to_loopback(ip("0.0.0.0")), ip("127.0.0.1"));
+        assert_eq!(unspecified_to_loopback(ip("::")), ip("::1"));
+        assert_eq!(
+            unspecified_to_loopback(ip("192.168.0.7")),
+            ip("192.168.0.7")
+        );
+        assert_eq!(unspecified_to_loopback(ip("::1")), ip("::1"));
     }
 }
