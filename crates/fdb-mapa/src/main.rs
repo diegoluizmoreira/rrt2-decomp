@@ -10,7 +10,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use clap::Parser;
-use fdb_mapa::{Receita, Srtm, altitudes_dos_cantos, pcx_cinza, pixel};
+use fdb_mapa::{
+    Receita, Srtm, altitudes_dos_cantos, altitudes_medias_dos_cantos, pcx_cinza, pixel,
+};
 use rt2_formats::map::Save;
 use rt2_sim::World;
 use rt2_sim::data::GameData;
@@ -81,7 +83,9 @@ fn main() -> anyhow::Result<()> {
         r.relevo.lat_norte,
         r.relevo.lon_oeste,
     )?;
-    let alt = altitudes_dos_cantos(m, &dem)?;
+    // Ponto (bilinear) decide água; média da área de um tile dá o relevo (sem ruído de copa).
+    let alt_ponto = altitudes_dos_cantos(m, &dem)?;
+    let alt = altitudes_medias_dos_cantos(m, &dem, &alt_ponto);
     let (cw, ch) = (m.largura + 1, m.altura + 1);
     let px: Vec<u8> = alt.iter().map(|&h| pixel(h, m)).collect();
     let max = alt.iter().cloned().fold(f64::MIN, f64::max);
@@ -119,13 +123,14 @@ fn main() -> anyhow::Result<()> {
         (canto(x, y) + canto(x + 1, y) + canto(x, y + 1) + canto(x + 1, y + 1)) / 4.0
     };
     let (wi, hi) = (m.largura as i32, m.altura as i32);
+    let ponto = |x: i32, y: i32| alt_ponto[y as usize * cw + x as usize];
     let agua: Vec<bool> = (0..hi)
         .flat_map(|y| (0..wi).map(move |x| (x, y)))
         .map(|(x, y)| {
-            canto(x, y) <= 0.0
-                && canto(x + 1, y) <= 0.0
-                && canto(x, y + 1) <= 0.0
-                && canto(x + 1, y + 1) <= 0.0
+            ponto(x, y) <= 0.0
+                && ponto(x + 1, y) <= 0.0
+                && ponto(x, y + 1) <= 0.0
+                && ponto(x + 1, y + 1) <= 0.0
         })
         .collect();
     let e_agua =
@@ -310,6 +315,10 @@ fn cenario(
     use rt2_sim::scenario::rule::{MessageKind, Rule};
 
     editor::set_map_description(s, &c.descricao);
+    if let Some(v) = c.caixa_jogador {
+        editor::set_player_cash(s, v);
+        println!("caixa inicial dos jogadores: {v:.0}");
+    }
     for e in 0..data.engines.len() {
         opts::set_engine_allowed(s, e, c.locomotivas.contains(&e));
     }

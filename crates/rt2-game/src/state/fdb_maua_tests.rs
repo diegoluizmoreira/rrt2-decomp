@@ -174,3 +174,135 @@ fn maua_fragoso_ligadas_no_prazo_disparam_a_regra_do_decreto_e_o_bronze() {
         "bronze (ou prata, se houver receita): {fim}"
     );
 }
+
+/// `empresa + 0x19e`: cargas transportadas na vida da empresa (CompanyLoadsHauledLifetime).
+const COMPANY_LOADS: usize = 0x19e;
+
+fn company_loads(s: &AppState) -> i32 {
+    let save = game(s).world.save_ref().unwrap();
+    let co = bt::human_company(save).expect("empresa humana");
+    bt::rec(&save.companies, co)
+        .expect("empresa")
+        .i32(COMPANY_LOADS)
+}
+
+/// Medição de balanceamento: linha Mauá–Fragoso com a locomotiva liberada rodando até o fim.
+/// Imprime capital, custos, cargas e caixa por ano; exige que o trem possa ser comprado.
+#[test]
+fn com_trem_a_linha_opera_e_o_cenario_termina_com_medalha() {
+    let Some(mut s) = state() else {
+        eprintln!("RT2_DIR / FDB_MAUA_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("Imperial Companhia");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let capital = caixa(&s);
+    let (mx, my) = place(&s, "Mauá");
+    let (fx, fy) = place(&s, "Fragoso");
+    // Estação junto ao porto (2 tiles ao sul da vila de Mauá, onde fdb-mapa põe o porto).
+    let a = station_near(&mut s, mx, my + 2);
+    let b = station_near(&mut s, fx, fy);
+    let apos_estacoes = caixa(&s);
+    assert!(s.show_tool("track", Some(a), Some(b)));
+    let plano = game(&s).build.plan.clone().expect("plano");
+    assert!(plano.error.is_none(), "{:?}", plano.error);
+    s.apply_tool();
+    let apos_trilho = caixa(&s);
+    eprintln!(
+        "capital {capital:.0}; estações {:.0}; trilho {:.0}; sobra {apos_trilho:.0}",
+        capital - apos_estacoes,
+        apos_estacoes - apos_trilho
+    );
+
+    let trens0 = game(&s).world.save_ref().unwrap().trains.ordered().count();
+    s.open_train_buy();
+    let aberto = matches!(game(&s).dialogs.last(), Some(Dialog::TrainBuy { .. }));
+    assert!(aberto, "o diálogo de compra abriu (caixa {apos_trilho:.0})");
+    assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
+    let trens1 = game(&s).world.save_ref().unwrap().trains.ordered().count();
+    assert_eq!(trens1, trens0 + 1, "o trem foi comprado");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    eprintln!("trem comprado; caixa {:.0}", caixa(&s));
+    if std::env::var_os("FDB_MAUA_TRENS").is_some_and(|v| v == "2") {
+        s.open_train_buy();
+        assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
+        while s.has_dialog() {
+            s.close_dialog();
+        }
+        eprintln!("segundo trem; caixa {:.0}", caixa(&s));
+    }
+    let trem = {
+        let save = game(&s).world.save_ref().unwrap();
+        save.trains.ordered().last().unwrap().slot as i32
+    };
+    let posicao = |s: &AppState| {
+        let save = game(s).world.save_ref().unwrap();
+        let st = bt::train_stops(save, trem)
+            .iter()
+            .map(|p| (p.station, p.cargo.clone(), p.wait))
+            .collect::<Vec<_>>();
+        let t = bt::rec(&save.trains, trem).unwrap();
+        // trains.md §1: +0x69 velocidade 16.16, +0x99 parado, +0x9c nos trilhos, +0xe1 células
+        // do mês, +0xed quebrado, +0xf2 acidentado, +0xd7 água.
+        (
+            st,
+            format!(
+                "vel {:.1} parado {} trilhos {} cel_mes {} quebrado {} acid {} agua {:.0}",
+                f64::from(t.i32(0x69)) / 65536.0,
+                t.u8(0x99),
+                t.u8(0x9c),
+                t.i32(0xe1),
+                t.u8(0xed),
+                t.u8(0xf2),
+                t.f32(0xd7)
+            ),
+            t.u8(0x3b),
+        )
+    };
+    eprintln!("paradas/estado: {:?}", posicao(&s));
+    {
+        // terrain-track.md: peça de trilho +0x12 = rampa em por mil (min(|g·1000|, 120)).
+        let save = game(&s).world.save_ref().unwrap();
+        let mut hist = [0usize; 7];
+        let mut n = 0;
+        for r in save.track_pieces.ordered() {
+            let g = usize::from(r.data.get(0x12).copied().unwrap_or(0));
+            hist[(g / 20).min(6)] += 1;
+            n += 1;
+        }
+        eprintln!("peças de trilho {n}; rampa por mil em faixas de 20: {hist:?}");
+    }
+
+    let mut ano = 1852;
+    while s.date_ym() < (1857, 1) && st_u8(&s, GAME_OVER) == 0 {
+        s.advance_days(28);
+        let (y, m) = s.date_ym();
+        if y == 1852 && m <= 6 {
+            eprintln!("  {y}-{m}: cargas {} {}", company_loads(&s), posicao(&s).1);
+        }
+        if y != ano {
+            eprintln!(
+                "{ano}: cargas {} caixa {:.0} var1 {}",
+                company_loads(&s),
+                caixa(&s),
+                company_var1(&s)
+            );
+            ano = y;
+        }
+    }
+    let fim = st_u8(&s, GAME_OVER);
+    eprintln!(
+        "fim em {:?}: estado {fim}; cargas {}; caixa {:.0}",
+        s.date_ym(),
+        company_loads(&s),
+        caixa(&s)
+    );
+    assert!(company_loads(&s) > 0, "o trem transportou cargas");
+    assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
+}

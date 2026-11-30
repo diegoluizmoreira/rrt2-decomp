@@ -28,6 +28,8 @@ pub struct Cenario {
     pub descricao: String,
     /// Índices das locomotivas liberadas (todas as outras ficam bloqueadas).
     pub locomotivas: Vec<usize>,
+    /// Caixa pessoal inicial de cada jogador (alimenta o capital da empresa na fundação).
+    pub caixa_jogador: Option<f64>,
     #[serde(default, rename = "porto")]
     pub portos: Vec<Porto>,
     #[serde(default, rename = "industria")]
@@ -253,9 +255,38 @@ impl Srtm {
         let b = self.em(l0 + 1, c0) * (1.0 - fc) + self.em(l0 + 1, c0 + 1) * fc;
         Ok(a * (1.0 - fl) + b * fl)
     }
+
+    /// Média das amostras numa janela de `dlat × dlon` graus centrada em `(lat, lon)` (recortada
+    /// ao bloco). O SRTM é um modelo de *superfície* (copa das árvores, prédios): a média sobre a
+    /// área que um canto do mapa representa tira esse ruído, que viraria rampa artificial.
+    pub fn altitude_media(&self, lat: f64, lon: f64, dlat: f64, dlon: f64) -> f64 {
+        let passo = 1.0 / (self.n - 1) as f64;
+        let lim = (self.n - 1) as f64;
+        let l0 = ((self.lat_norte - (lat + dlat / 2.0)) / passo)
+            .round()
+            .clamp(0.0, lim) as usize;
+        let l1 = ((self.lat_norte - (lat - dlat / 2.0)) / passo)
+            .round()
+            .clamp(0.0, lim) as usize;
+        let c0 = ((lon - dlon / 2.0 - self.lon_oeste) / passo)
+            .round()
+            .clamp(0.0, lim) as usize;
+        let c1 = ((lon + dlon / 2.0 - self.lon_oeste) / passo)
+            .round()
+            .clamp(0.0, lim) as usize;
+        let (mut soma, mut n) = (0.0, 0usize);
+        for l in l0..=l1 {
+            for c in c0..=c1 {
+                soma += self.em(l, c);
+                n += 1;
+            }
+        }
+        soma / n.max(1) as f64
+    }
 }
 
-/// Altitudes (m) dos `(largura + 1) × (altura + 1)` cantos do mapa, linha a linha.
+/// Altitudes (m) dos `(largura + 1) × (altura + 1)` cantos do mapa, linha a linha, por amostra
+/// pontual (bilinear) — usada para decidir água e costa.
 pub fn altitudes_dos_cantos(m: &Mapa, dem: &Srtm) -> anyhow::Result<Vec<f64>> {
     let mut out = Vec::with_capacity((m.largura + 1) * (m.altura + 1));
     for y in 0..=m.altura {
@@ -265,6 +296,27 @@ pub fn altitudes_dos_cantos(m: &Mapa, dem: &Srtm) -> anyhow::Result<Vec<f64>> {
         }
     }
     Ok(out)
+}
+
+/// Altitudes (m) dos cantos como média da área de um tile em volta de cada canto — usada para
+/// o relevo (alturas do motor), sem o ruído de copa/prédios do SRTM. Mar fica em ≤ 0 onde a
+/// amostra pontual é mar, para a costa não "subir".
+pub fn altitudes_medias_dos_cantos(m: &Mapa, dem: &Srtm, ponto: &[f64]) -> Vec<f64> {
+    let dlat = (m.norte - m.sul) / m.altura as f64;
+    let dlon = (m.leste - m.oeste) / m.largura as f64;
+    let mut out = Vec::with_capacity(ponto.len());
+    for y in 0..=m.altura {
+        for x in 0..=m.largura {
+            let (lat, lon) = m.canto(x as f64, y as f64);
+            let p = ponto[y * (m.largura + 1) + x];
+            out.push(if p <= 0.0 {
+                p
+            } else {
+                dem.altitude_media(lat, lon, dlat, dlon).max(0.5)
+            });
+        }
+    }
+    out
 }
 
 /// Pixel da imagem de alturas para uma altitude: o importador faz `h = (p − 1) · escala/100`;
@@ -368,6 +420,16 @@ mod tests {
         assert_eq!(d.altitude(-23.0, -43.0).unwrap(), 30.0);
         assert!(d.altitude(-23.1, -43.0).is_err());
         assert!(Srtm::de_bytes(&raw[..10], 3, 0.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn media_por_area_suaviza_e_ignora_vazio() {
+        // 3x3 com um pico no meio: a janela inteira dá a média; vazio conta 0.
+        let v: [i16; 9] = [10, 10, 10, 10, 100, 10, 10, 10, VAZIO];
+        let raw: Vec<u8> = v.iter().flat_map(|x| x.to_be_bytes()).collect();
+        let d = Srtm::de_bytes(&raw, 3, -22.0, -44.0).unwrap();
+        assert_eq!(d.altitude_media(-22.5, -43.5, 1.0, 1.0), 170.0 / 9.0);
+        assert_eq!(d.altitude_media(-22.5, -43.5, 0.0, 0.0), 100.0);
     }
 
     #[test]
