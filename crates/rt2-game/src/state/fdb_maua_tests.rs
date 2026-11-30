@@ -1346,3 +1346,143 @@ fn paulista_em_etapas_ate_rio_claro_termina_com_ouro() {
     assert!(estendido, "a extensão foi construída");
     assert_eq!(fim, 3, "terminou com ouro");
 }
+
+/// Estação na borda de uma vila (perto da fazenda posta em `dx -1, dy +2` pelo fdb-mapa): no centro
+/// a estação pode ficar cercada pelas casas e sem rota (capítulos 3 e 5).
+fn estacao_na_borda(s: &mut AppState, nome: &str) -> (i32, i32) {
+    let (x, y) = place(s, nome);
+    station_near(s, x, y + 3)
+}
+
+/// Capítulo 6 ("O café da Mata", `FDB_LEOPOLDINA_MP2`): estação em Porto Novo junto aos armazéns da
+/// D. Pedro II e em Volta Grande junto à fazenda; trilho e um trem até o fim de 1877 (D-084, D-088).
+#[test]
+fn leopoldina_porto_novo_volta_grande_com_trem_termina_com_medalha() {
+    let Some(mut s) = state_de("FDB_LEOPOLDINA_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_LEOPOLDINA_MP2 missing; skipping");
+        return;
+    };
+    assert_eq!(s.date_ym().0, 1873, "o capítulo começa em 1873");
+    s.found_with_defaults("E. F. Leopoldina");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let capital = caixa(&s);
+    let (px, py) = place(&s, "Porto Novo do Cunha");
+    let porto_novo = station_near(&mut s, px + 2, py - 1);
+    let volta_grande = estacao_na_borda(&mut s, "Volta Grande");
+    let apos_estacoes = caixa(&s);
+    assert!(s.show_tool("track", Some(porto_novo), Some(volta_grande)));
+    let plano = game(&s).build.plan.clone().expect("plano");
+    assert!(plano.error.is_none(), "{:?}", plano.error);
+    s.apply_tool();
+    eprintln!(
+        "capital {capital:.0}; estações {:.0}; trilho {:.0}; sobra {:.0}",
+        capital - apos_estacoes,
+        apos_estacoes - caixa(&s),
+        caixa(&s)
+    );
+    for e in oferta_das_estacoes(&s) {
+        eprintln!("{e}");
+    }
+    let (cargas, fim) = operar_com_um_trem(&mut s, co, (1878, 1));
+    eprintln!(
+        "fim em {:?}: estado {fim}; cargas {cargas}; var1 {}",
+        s.date_ym(),
+        company_var1(&s)
+    );
+    assert_eq!(company_var1(&s), 1, "a regra da inauguração disparou");
+    assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
+}
+
+/// Torres de água e areia (melhorias 10 e 11) na estação do tile `t`, se ainda não tiver.
+fn torres(s: &mut AppState, t: (i32, i32)) {
+    let estacao = id_da_estacao(s, t);
+    let (ano, mes) = s.date_ym();
+    let mask = s
+        .with_game(|save, data, _| bt::improvements(data, save, estacao, ano, mes))
+        .unwrap_or_default()
+        .iter()
+        .filter(|i| matches!(i.row, 10 | 11) && i.available && !i.owned)
+        .fold(0u32, |m, i| m | (1 << i.row));
+    if mask != 0 {
+        let _ = s.issue(BuildCmd::Improve {
+            station: estacao,
+            mask,
+        });
+    }
+}
+
+/// Id (slot) da estação no tile `t`.
+fn id_da_estacao(s: &AppState, t: (i32, i32)) -> i32 {
+    let save = game(s).world.save_ref().unwrap();
+    save.stations
+        .ordered()
+        .find(|r| bt::station_tile(save, r.slot as i32) == Some(t))
+        .map(|r| r.slot as i32)
+        .expect("estação")
+}
+
+/// Capítulo 6, ouro: Porto Novo–Volta Grande no início, segundo trem em 1874 e, em 1875, a extensão
+/// até Leopoldina e Cataguases (com uma debênture e torres nas estações novas) (D-086, D-088).
+#[test]
+fn leopoldina_em_etapas_ate_cataguases_termina_com_ouro() {
+    let Some(mut s) = state_de("FDB_LEOPOLDINA_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_LEOPOLDINA_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("E. F. Leopoldina");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let (px, py) = place(&s, "Porto Novo do Cunha");
+    let porto_novo = station_near(&mut s, px + 2, py - 1);
+    let volta_grande = estacao_na_borda(&mut s, "Volta Grande");
+    assert!(s.show_tool("track", Some(porto_novo), Some(volta_grande)));
+    s.apply_tool();
+    let ligar = |s: &mut AppState, de: (i32, i32), nome: &str| -> (i32, i32) {
+        let e = estacao_na_borda(s, nome);
+        let antes = caixa(s);
+        assert!(s.show_tool("track", Some(de), Some(e)));
+        let plano = game(s).build.plan.clone().expect("plano");
+        assert!(plano.error.is_none(), "{nome}: {:?}", plano.error);
+        s.apply_tool();
+        eprintln!(
+            "trilho até {nome}: {:.0}; caixa {:.0}",
+            antes - caixa(s),
+            caixa(s)
+        );
+        e
+    };
+    let mut segundo = false;
+    let mut estendido = false;
+    let (cargas, fim) = operar_com_um_trem_e(&mut s, co, (1878, 1), |s| {
+        if !segundo && s.date_ym() >= (1874, 1) {
+            s.open_train_buy();
+            assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            segundo = true;
+        }
+        if !estendido && s.date_ym() >= (1875, 1) {
+            s.fin_act(super::dialogs::fin::FinAct::Bond, co);
+            let _ = s.fin_activated(super::dialogs::fin::A_FIN_OK);
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            let leopoldina = ligar(s, volta_grande, "Leopoldina");
+            let cataguases = ligar(s, leopoldina, "Cataguases");
+            torres(s, leopoldina);
+            torres(s, cataguases);
+            estendido = true;
+        }
+    });
+    eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
+    assert!(estendido, "a extensão foi construída");
+    assert_eq!(fim, 3, "terminou com ouro");
+}
