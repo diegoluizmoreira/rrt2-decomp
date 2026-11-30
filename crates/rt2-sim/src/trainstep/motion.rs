@@ -1201,7 +1201,9 @@ impl Ts<'_> {
             self.seti32(P::Car, car, 0x34, w);
         }
         let rod_len = self.vt32(vt, 0x35);
-        let mut r = self.i32(P::Car, car, 0x39) + moved;
+        // Only cars with an animated rod (`vt +0x2b`) wrap the phase back below `rod_len`; for the
+        // others it grows with every move and the original's 32-bit add wraps around.
+        let mut r = self.i32(P::Car, car, 0x39).wrapping_add(moved);
         self.seti32(P::Car, car, 0x39, r);
         if self.vt8(vt, 0x2b) != 0 && r > rod_len {
             while r > rod_len {
