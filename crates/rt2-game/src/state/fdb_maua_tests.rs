@@ -150,7 +150,9 @@ fn maua_fragoso_ligadas_no_prazo_disparam_a_regra_do_decreto_e_o_bronze() {
     let (mx, my) = place(&s, "Mauá");
     let (fx, fy) = place(&s, "Fragoso");
     let a = station_near(&mut s, mx, my);
-    let b = station_near(&mut s, fx, fy);
+    // Ao sul da vila: na escala de 800 m a Raiz da Serra fica a 2 tiles de Fragoso, e uma
+    // estação na própria vila pode ficar mais perto dela (`place_at`, a cidade mais próxima).
+    let b = station_near(&mut s, fx - 2, fy + 3);
     let caixa0 = bt::cash(game(&s).world.save_ref().unwrap(), co.unwrap());
     assert!(s.show_tool("track", Some(a), Some(b)));
     let plano = game(&s).build.plan.clone().expect("um plano de trilho");
@@ -949,10 +951,10 @@ fn recife_cinco_pontas_cabo_no_prazo_dispara_a_regra_e_o_bronze() {
     let capital = caixa(&s);
     let (px, py) = place(&s, "Cinco Pontas");
     let (cx, cy) = place(&s, "Cabo");
-    // O porto (forma 87) fica 5 tiles a leste de Cinco Pontas; clicando 5 a leste e 1 ao norte, a
-    // estação (âncora 2 tiles a noroeste do clique) pega o porto no raio.
-    let a = station_near(&mut s, px + 5, py - 1);
-    let b = station_near(&mut s, cx, cy);
+    // O porto (forma 87) fica na costa ~8 tiles ao sul de Cinco Pontas (D-053); este clique pega o
+    // porto no raio e tem rota. No Cabo, a estação fica a oeste da vila (no centro, cercada).
+    let a = station_near(&mut s, px - 2, py + 8);
+    let b = station_near(&mut s, cx - 4, cy);
     let apos_estacoes = caixa(&s);
     assert!(s.show_tool("track", Some(a), Some(b)));
     let plano = game(&s).build.plan.clone().expect("um plano de trilho");
@@ -1002,8 +1004,8 @@ fn recife_com_trem_cinco_pontas_cabo_termina_com_medalha() {
     let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
     let (px, py) = place(&s, "Cinco Pontas");
     let (cx, cy) = place(&s, "Cabo");
-    let a = station_near(&mut s, px + 5, py - 1);
-    let b = station_near(&mut s, cx, cy);
+    let a = station_near(&mut s, px - 2, py + 8);
+    let b = station_near(&mut s, cx - 4, cy);
     assert!(s.show_tool("track", Some(a), Some(b)));
     s.apply_tool();
     let (cargas, fim) = operar_com_um_trem(&mut s, co, (1863, 1));
@@ -1046,10 +1048,12 @@ fn recife_em_etapas_ate_una_termina_com_ouro() {
     let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
     let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
     let (px, py) = place(&s, "Cinco Pontas");
-    let cinco_pontas = station_near(&mut s, px + 5, py - 1);
+    let cinco_pontas = station_near(&mut s, px - 2, py + 8);
     let ligar = |s: &mut AppState, de: (i32, i32), nome: &str| -> (i32, i32) {
         let (x, y) = place(s, nome);
-        let e = station_near(s, x, y);
+        // No Cabo, a oeste da vila: a estação no centro fica cercada pelas casas (800 m/tile).
+        let dx = if nome == "Cabo" { -4 } else { 0 };
+        let e = station_near(s, x + dx, y);
         let antes = caixa(s);
         assert!(s.show_tool("track", Some(de), Some(e)));
         let plano = game(s).build.plan.clone().expect("plano");
@@ -1074,7 +1078,17 @@ fn recife_em_etapas_ate_una_termina_com_ouro() {
     }
     let escada = ligar(&mut s, cabo, "Escada");
     let mut estendido = false;
+    let mut segundo = false;
     let (cargas, fim) = operar_com_um_trem_e(&mut s, co, (1863, 1), |s| {
+        // Segundo trem em 1856 (D-052: o ouro pede mais carga do que um trem faz).
+        if !segundo && s.date_ym() >= (1856, 1) {
+            s.open_train_buy();
+            assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            segundo = true;
+        }
         if !estendido && s.date_ym() >= (1861, 6) {
             let ribeirao = ligar(s, escada, "Ribeirão");
             ligar(s, ribeirao, "Una");
@@ -1165,6 +1179,47 @@ fn spr_com_dois_trens_termina_com_ouro() {
                 s.close_dialog();
             }
             eprintln!("debênture e segundo trem; caixa {:.0}", caixa(s));
+            segundo = true;
+        }
+    });
+    eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
+    assert_eq!(fim, 3, "terminou com ouro");
+}
+
+/// Capítulo 1, ouro com a estratégia de dois trens: Mauá–Fragoso e Fragoso–Raiz da Serra no
+/// início, um trem Mauá–Fragoso e, em 1853, um segundo trem. O ouro pede a Raiz da Serra ligada e
+/// 24 cargas até 12/1856 (D-027, D-066).
+#[test]
+fn maua_com_dois_trens_ate_a_raiz_da_serra_termina_com_ouro() {
+    let Some(mut s) = state() else {
+        eprintln!("RT2_DIR / FDB_MAUA_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("Imperial Companhia");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let (mx, my) = place(&s, "Mauá");
+    let (fx, fy) = place(&s, "Fragoso");
+    let (rx, ry) = place(&s, "Raiz da Serra");
+    let maua = station_near(&mut s, mx, my + 2);
+    let fragoso = station_near(&mut s, fx - 2, fy + 3);
+    assert!(s.show_tool("track", Some(maua), Some(fragoso)));
+    s.apply_tool();
+    let raiz = station_near(&mut s, rx, ry - 1);
+    assert!(s.show_tool("track", Some(fragoso), Some(raiz)));
+    let plano = game(&s).build.plan.clone().expect("plano");
+    assert!(plano.error.is_none(), "Raiz da Serra: {:?}", plano.error);
+    s.apply_tool();
+    let mut segundo = false;
+    let (cargas, fim) = operar_com_um_trem_e(&mut s, co, (1857, 1), |s| {
+        if !segundo && s.date_ym() >= (1853, 1) {
+            s.open_train_buy();
+            assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
+            while s.has_dialog() {
+                s.close_dialog();
+            }
             segundo = true;
         }
     });
