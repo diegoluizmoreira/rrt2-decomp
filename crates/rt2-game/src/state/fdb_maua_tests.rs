@@ -1797,3 +1797,84 @@ fn vitoria_em_etapas_ate_aimores_termina_com_ouro() {
     assert!(estendido, "a extensão foi construída");
     assert_eq!(fim, 3, "terminou com ouro");
 }
+
+/// Elenco brasileiro (etapa 07, `conteudo/mods/brasil/30-locomotivas.toml`, D-122..D-129): com o
+/// pacote de `FDB_MODS`, o capítulo 5 (`FDB_PAULISTA_MP2`), quando o slot 56 entra à venda, lista no diálogo de compra os
+/// slots 57 e 56 com os nomes "SPR nº 10" e "Paulista nº 1".
+#[cfg(feature = "brasil")]
+#[test]
+fn elenco_brasileiro_no_dialogo_de_compra() {
+    // `FDB_PACOTE_BRASIL` (ou `FDB_MODS`): a suíte do upstream roda sem `FDB_MODS`, porque o pacote
+    // renomeia locomotivas que os testes do upstream esperam com o nome original.
+    let Some(pacote) = std::env::var_os("FDB_PACOTE_BRASIL")
+        .or_else(|| std::env::var_os("FDB_MODS"))
+        .map(PathBuf::from)
+    else {
+        eprintln!("FDB_PACOTE_BRASIL / FDB_MODS missing; skipping");
+        return;
+    };
+    let Some(mut s) = state_de("FDB_PAULISTA_MP2", Some(pacote)) else {
+        eprintln!("RT2_DIR / FDB_PAULISTA_MP2 missing; skipping");
+        return;
+    };
+    {
+        let data = s.data.as_ref().expect("tabelas carregadas");
+        let nomes: Vec<(i32, String)> = [7, 61, 57, 56, 12, 17, 15, 27]
+            .into_iter()
+            .map(|e| (e, s.engine_name(data, e)))
+            .collect();
+        eprintln!("nomes: {nomes:?}");
+        assert!(nomes.contains(&(56, "Paulista nº 1".to_owned())));
+        assert!(nomes.contains(&(17, "EFMM nº 4".to_owned())));
+    }
+    s.found_with_defaults("Companhia Paulista");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let (jx, jy) = place(&s, "Jundiaí");
+    let (cx, cy) = place(&s, "Campinas");
+    station_near(&mut s, jx + 2, jy + 1);
+    station_near(&mut s, cx - 1, cy + 1);
+    // O slot 56 tem primeiro ano 1872 na tabela; o motor o põe à venda um pouco depois.
+    let oferta = |s: &AppState| -> Vec<i32> {
+        let (ano, mes) = s.date_ym();
+        s.with_game(|save, data, co| bt::engine_rows(data, save, co, ano, mes))
+            .unwrap_or_default()
+            .iter()
+            .map(|r| r.index)
+            .collect()
+    };
+    while !oferta(&s).contains(&56) && s.date_ym() < (1876, 1) {
+        s.advance_days(28);
+        while s.has_dialog() {
+            s.close_dialog();
+        }
+    }
+    // Mensagens acumuladas viram diálogos em `poll_world`; fecha antes de abrir a compra.
+    s.poll_world();
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    eprintln!("à venda em {:?}: {:?}", s.date_ym(), oferta(&s));
+    assert!(oferta(&s).contains(&56), "o slot 56 entra à venda até 1876");
+    s.open_train_buy();
+    assert!(
+        matches!(game(&s).dialogs.last(), Some(Dialog::TrainBuy { .. })),
+        "o diálogo de compra abriu"
+    );
+    s.update(0.0);
+    let labels: Vec<String> =
+        s.ui.draw_order()
+            .into_iter()
+            .filter_map(|(_, id)| match &s.ui.node(id).kind {
+                rt2_ui::Kind::Label { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+    for nome in ["SPR nº 10", "Paulista nº 1"] {
+        assert!(
+            labels.iter().any(|t| t.contains(nome)),
+            "o diálogo mostra {nome}: {labels:?}"
+        );
+    }
+}

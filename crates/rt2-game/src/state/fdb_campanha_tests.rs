@@ -126,3 +126,45 @@ fn progresso_aceita_o_conjunto_brasileiro_e_recusa_o_quarto() {
     assert_eq!(p.medal(3, 0), None);
     assert_eq!(p.medal(0, 17), Some(campaign::BRONZE));
 }
+
+/// Cenários regionais (etapa 07): com `FDB_CAMPANHA`, os capítulos também aparecem na lista de
+/// cenários avulsos (página New Scenario), no topo da lista; sem ela, a lista é a do jogo.
+#[test]
+fn capitulos_aparecem_como_cenarios_avulsos() {
+    let Some(mapa) = std::env::var_os("FDB_MAUA_MP2")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    else {
+        eprintln!("skipping: sem FDB_MAUA_MP2");
+        return;
+    };
+    let camp = pasta_temp("avulsos");
+    let saves = pasta_temp("saves-avulsos");
+    std::fs::copy(&mapa, camp.join("01-maua-1852.MP2")).unwrap();
+    std::fs::copy(&mapa, camp.join("02-segundo.MP2")).unwrap();
+    let Some(mut sem) = state(None, saves.clone()) else {
+        eprintln!("skipping: sem RT2_DIR");
+        return;
+    };
+    sem.open_page(Page::NewScenario);
+    let do_jogo = entradas(&sem);
+    let mut com = state(Some(camp.clone()), saves.clone()).unwrap();
+    com.open_page(Page::NewScenario);
+    let todas = entradas(&com);
+    std::fs::remove_dir_all(&camp).ok();
+    std::fs::remove_dir_all(&saves).ok();
+    assert!(
+        !do_jogo.iter().any(|n| n.starts_with("01-maua")),
+        "{do_jogo:?}"
+    );
+    assert_eq!(
+        todas.len(),
+        do_jogo.len() + 2,
+        "os 2 capítulos entram na lista"
+    );
+    assert_eq!(
+        &todas[..2],
+        &["01-maua-1852.MP2".to_owned(), "02-segundo.MP2".to_owned()],
+        "os capítulos vêm no topo da lista, em ordem"
+    );
+}

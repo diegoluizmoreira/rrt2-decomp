@@ -229,9 +229,6 @@ pub(super) fn campaign_entries(install: &std::path::Path, set: usize) -> Vec<Ent
     v
 }
 
-/// LNG ids of a campaign scenario's name and its three bonuses (`2765 + 4 i` for the Classic
-/// Campaign, `3100 + 4 i` for The Second Century; `default2.lng`). Other sets (the Brazilian
-/// one) have none: their names come from the map files.
 /// Texto do quadro "bônus inicial" quando a campanha não tem bônus no LNG: a campanha brasileira
 /// (conjunto 2, feature `brasil`) não tem bônus; nas outras o motor ainda não os decodificou.
 fn campaign_no_bonus_text(t: &crate::text::Texts, set: usize) -> String {
@@ -244,6 +241,9 @@ fn campaign_no_bonus_text(t: &crate::text::Texts, set: usize) -> String {
     t.a("TODO: the bonuses of this campaign are not decoded.")
 }
 
+/// LNG ids of a campaign scenario's name and its three bonuses (`2765 + 4 i` for the Classic
+/// Campaign, `3100 + 4 i` for The Second Century; `default2.lng`). Other sets (the Brazilian
+/// one) have none: their names come from the map files.
 pub(super) fn campaign_text_ids(set: usize, index: usize) -> Option<(u32, [u32; 3])> {
     (index < 18 && set < 2).then(|| {
         let base = if set == 1 { 3100 } else { 2765 };
@@ -325,6 +325,10 @@ impl AppState {
         match page {
             Page::NewScenario => {
                 entries = scenario_entries(&self.install);
+                // Ferrovias do Brasil: os capítulos da campanha também são cenários regionais avulsos,
+                // no topo da lista.
+                #[cfg(feature = "brasil")]
+                entries.splice(0..0, self.campaign_list(SET_BRASIL));
                 data.sel = data.sel.min(entries.len().saturating_sub(1));
                 data.side = Side::None;
                 data.preview = entries.get(data.sel).and_then(load_preview);
