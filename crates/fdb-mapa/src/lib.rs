@@ -500,6 +500,56 @@ pub fn pcx_cinza(largura: usize, altura: usize, px: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Disponibilidade das locomotivas liberadas num capítulo que começa em `ano`: o motor só vende
+/// a locomotiva habilitada entre o primeiro e o último ano dela (`engine_available`,
+/// docs/spec/trains.md). `motores[i]` = (habilitada, primeiro ano, último ano).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Progressao {
+    /// Vendidas no início do capítulo.
+    pub no_inicio: Vec<usize>,
+    /// Chegam depois: (slot, primeiro ano).
+    pub chegam: Vec<(usize, u16)>,
+    /// Saem de linha depois do início: (slot, último ano).
+    pub saem: Vec<(usize, u16)>,
+}
+
+pub fn progressao(
+    motores: &[(bool, u16, u16)],
+    liberadas: &[usize],
+    ano: u16,
+) -> anyhow::Result<Progressao> {
+    let mut p = Progressao {
+        no_inicio: Vec::new(),
+        chegam: Vec::new(),
+        saem: Vec::new(),
+    };
+    for &i in liberadas {
+        let Some(&(on, ini, fim)) = motores.get(i) else {
+            anyhow::bail!("locomotiva {i} fora da tabela (0..{})", motores.len());
+        };
+        anyhow::ensure!(on, "locomotiva {i} desabilitada no jogo: nunca é vendida");
+        anyhow::ensure!(
+            fim >= ano,
+            "locomotiva {i} saiu de linha em {fim}, antes de {ano}"
+        );
+        if ini <= ano {
+            p.no_inicio.push(i);
+        } else {
+            p.chegam.push((i, ini));
+        }
+        if fim > ano {
+            p.saem.push((i, fim));
+        }
+    }
+    anyhow::ensure!(
+        !p.no_inicio.is_empty(),
+        "nenhuma locomotiva liberada é vendida em {ano}"
+    );
+    p.chegam.sort_by_key(|&(_, a)| a);
+    p.saem.sort_by_key(|&(_, a)| a);
+    Ok(p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -766,5 +816,23 @@ permitir = [6, 7]",
         let c = r.cenario.unwrap();
         assert_eq!(c.ativar_cargas, vec![21]);
         assert_eq!(c.permitir, vec![6, 7]);
+    }
+
+    #[test]
+    fn progressao_de_locomotivas() {
+        let m = [
+            (true, 1837, 1857),
+            (true, 1855, 1895),
+            (false, 1865, 1910),
+            (true, 1868, 1903),
+        ];
+        let p = progressao(&m, &[0, 1, 3], 1855).unwrap();
+        assert_eq!(p.no_inicio, vec![0, 1]);
+        assert_eq!(p.chegam, vec![(3, 1868)]);
+        assert_eq!(p.saem, vec![(0, 1857), (1, 1895), (3, 1903)]);
+        assert!(progressao(&m, &[2], 1870).is_err(), "desabilitada");
+        assert!(progressao(&m, &[0], 1860).is_err(), "saiu de linha");
+        assert!(progressao(&m, &[3], 1855).is_err(), "nenhuma no início");
+        assert!(progressao(&m, &[9], 1855).is_err(), "fora da tabela");
     }
 }

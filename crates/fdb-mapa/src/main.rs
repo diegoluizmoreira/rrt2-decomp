@@ -309,7 +309,7 @@ fn main() -> anyhow::Result<()> {
     let mut s = w.to_save();
     editor::set_start_year(&mut s, m.ano_inicial);
     if let Some(c) = &r.cenario {
-        cenario(&mut s, c, &data, &ids_lugar, &ids_terr)?;
+        cenario(&mut s, c, &data, m.ano_inicial, &ids_lugar, &ids_terr)?;
     }
     rt2_sim::editor_opts::refresh_player_summary(&mut s);
     editor::refresh_preview(&mut s);
@@ -344,6 +344,7 @@ fn cenario(
     s: &mut Save,
     c: &fdb_mapa::Cenario,
     data: &GameData,
+    ano: u16,
     lugares: &[(String, u16)],
     terrs: &[(String, u8)],
 ) -> anyhow::Result<()> {
@@ -359,6 +360,16 @@ fn cenario(
         opts::set_engine_allowed(s, e, c.locomotivas.contains(&e));
     }
     println!("locomotivas liberadas: {:?}", c.locomotivas);
+    let motores: Vec<(bool, u16, u16)> = data
+        .engines
+        .iter()
+        .map(|e| (e.enabled, e.first_year, e.last_year))
+        .collect();
+    let p = fdb_mapa::progressao(&motores, &c.locomotivas, ano)?;
+    println!(
+        "locomotivas à venda em {ano}: {:?}; chegam: {:?}; saem de linha: {:?}",
+        p.no_inicio, p.chegam, p.saem
+    );
     // `cargo_enabled` (`0x5705d5` = estado `+0xed`, um byte por carga; trainstep/supply.rs).
     const CARGAS_ATIVAS: usize = 0xed;
     for &carga in &c.ativar_cargas {

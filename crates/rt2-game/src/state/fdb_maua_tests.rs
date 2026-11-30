@@ -888,6 +888,48 @@ fn dpii_em_etapas_ate_barra_do_pirai_termina_com_ouro() {
     assert_eq!(fim, 3, "terminou com ouro");
 }
 
+/// `economy_state` (`0x570717`, 0 depressão .. 4 boom; cargo.md 9).
+const ECONOMY_STATE: u32 = 0x0057_0717;
+
+/// Capítulo 2, evento de época: em setembro de 1864 a regra da crise (quebra da Casa Souto,
+/// D-056), no fim do mês, baixa o estado econômico em 1 (efeito simulado, D-057).
+#[test]
+fn dpii_crise_de_1864_baixa_o_estado_economico() {
+    let Some(mut s) = state_de("FDB_DPII_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_DPII_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("Estrada de Ferro D. Pedro II");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    // A regra roda no fim de setembro, depois do passo semestral do motor (início de setembro).
+    while s.date_ym() < (1864, 9) || game(&s).world.date().day < 28 {
+        s.advance_days(1);
+        s.poll_world();
+        while s.has_dialog() {
+            s.close_dialog();
+        }
+    }
+    let antes = st_u8(&s, ECONOMY_STATE);
+    while s.date_ym() < (1864, 10) {
+        s.advance_days(1);
+        s.poll_world();
+    }
+    let depois = st_u8(&s, ECONOMY_STATE);
+    let jornal = game(&s).dialogs.iter().any(|d| {
+        matches!(d, Dialog::Newspaper { headline, sub, body }
+            if [headline, sub, body].iter().any(|t| t.contains("Souto")))
+    });
+    eprintln!("estado econômico: {antes} -> {depois}; jornal: {jornal}");
+    assert_eq!(
+        depois,
+        antes.saturating_sub(1),
+        "a crise baixou o estado em 1"
+    );
+    assert!(jornal, "a notícia saiu no jornal");
+}
+
 /// Capítulo 3 ("O açúcar de Pernambuco", `FDB_RECIFE_MP2`): estação de Cinco Pontas junto ao
 /// porto e a do Cabo junto ao engenho, trilho antes de fevereiro de 1858 — a regra da
 /// inauguração marca a variável e, sem trem, o capítulo termina em dezembro de 1862 com bronze.
@@ -1041,5 +1083,91 @@ fn recife_em_etapas_ate_una_termina_com_ouro() {
     });
     eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
     assert!(estendido, "a extensão foi construída");
+    assert_eq!(fim, 3, "terminou com ouro");
+}
+
+/// Capítulo 4 ("A subida da serra", `FDB_SPR_MP2`): estação junto ao porto de Santos, estação em
+/// Jundiaí e o trilho pela Serra do Mar no início; um trem até o fim de 1868. A regra da
+/// inauguração (até 02/1867) marca a variável; o capítulo termina com medalha (D-061, D-067).
+#[test]
+fn spr_santos_jundiai_com_trem_termina_com_medalha() {
+    let Some(mut s) = state_de("FDB_SPR_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_SPR_MP2 missing; skipping");
+        return;
+    };
+    assert_eq!(s.date_ym().0, 1860, "o capítulo começa em 1860");
+    s.found_with_defaults("São Paulo Railway");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let capital = caixa(&s);
+    let (jx, jy) = place(&s, "Jundiaí");
+    // O porto fica na orla da baía, ~9 tiles ao sul do rótulo de Santos (D-064).
+    let santos = station_near(&mut s, 81, 128);
+    let jundiai = station_near(&mut s, jx, jy);
+    let apos_estacoes = caixa(&s);
+    assert!(s.show_tool("track", Some(santos), Some(jundiai)));
+    let plano = game(&s).build.plan.clone().expect("plano");
+    assert!(plano.error.is_none(), "{:?}", plano.error);
+    s.apply_tool();
+    eprintln!(
+        "capital {capital:.0}; estações {:.0}; trilho {:.0}; sobra {:.0}",
+        capital - apos_estacoes,
+        apos_estacoes - caixa(&s),
+        caixa(&s)
+    );
+    for e in oferta_das_estacoes(&s) {
+        eprintln!("{e}");
+    }
+    let (cargas, fim) = operar_com_um_trem(&mut s, co, (1869, 1));
+    eprintln!(
+        "fim em {:?}: estado {fim}; cargas {cargas}; var1 {}",
+        s.date_ym(),
+        company_var1(&s)
+    );
+    assert_eq!(company_var1(&s), 1, "a regra da inauguração disparou");
+    assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
+}
+
+/// Capítulo 4, ouro com a estratégia em etapas: a mesma linha Santos–Jundiaí no início e, em
+/// janeiro de 1861, uma debênture e um segundo trem. O ouro pede a linha até 02/1867 e 16 cargas
+/// até 12/1868 (D-061, D-067, D-054).
+#[test]
+fn spr_com_dois_trens_termina_com_ouro() {
+    let Some(mut s) = state_de("FDB_SPR_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_SPR_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("São Paulo Railway");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let (jx, jy) = place(&s, "Jundiaí");
+    let santos = station_near(&mut s, 81, 128);
+    let jundiai = station_near(&mut s, jx, jy);
+    assert!(s.show_tool("track", Some(santos), Some(jundiai)));
+    s.apply_tool();
+    let mut segundo = false;
+    let (cargas, fim) = operar_com_um_trem_e(&mut s, co, (1869, 1), |s| {
+        if !segundo && s.date_ym() >= (1861, 1) {
+            s.fin_act(super::dialogs::fin::FinAct::Bond, co);
+            assert!(s.fin_activated(super::dialogs::fin::A_FIN_OK), "debênture");
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            s.open_train_buy();
+            assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            eprintln!("debênture e segundo trem; caixa {:.0}", caixa(s));
+            segundo = true;
+        }
+    });
+    eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
     assert_eq!(fim, 3, "terminou com ouro");
 }
