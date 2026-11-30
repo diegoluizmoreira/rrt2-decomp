@@ -6,6 +6,7 @@ Entry format: `- <Kind>: text`, where Kind is Feature, Improved, Change, Fix, Do
 
 - Fix: joining a TCP game at the address the host reports (`0.0.0.0:port`) works on Windows; `TcpTransport::connect` maps an unspecified IP to the loopback, as Linux does.
 - Fix: names typed in the editor (places, territories, map name and description, players, robber barons) and new company names are stored as Latin-1 like the original writes them, and the editor reads them back as Latin-1; before, the editor wrote UTF-8, so the game showed "MauÃ¡" for "Mauá" and accented names of the original maps showed `�` in the editor.
+- Fix: a car without an animated rod no longer panics a debug build after years of travel; its rod phase (`car +0x39`) grows without bound and now wraps around as the original's 32-bit add (and a release build) does (`vehicle_advance`).
 
 ## v0.6.0 — 2026-11-19
 
