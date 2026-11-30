@@ -66,8 +66,7 @@ const SHORT_MIN_PRICE: f64 = 5.0;
 pub const YEAR_WAIT: i32 = 0x761ff;
 
 fn cstr(b: &[u8]) -> String {
-    let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-    String::from_utf8_lossy(&b[..n]).into_owned()
+    rt2_formats::latin1::decode(b)
 }
 
 /// State of the margin routine across the nested calls of `0x46bb10` (`DAT_00573f5c` and

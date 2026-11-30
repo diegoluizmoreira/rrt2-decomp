@@ -98,8 +98,9 @@ impl SimState {
         self.world_start(w);
         // Header name field (`0x567b5b`, header +0x23).
         let h = &mut self.save.header;
-        let n = o.name.len().min(0x20);
-        h[0x23..0x23 + n].copy_from_slice(&o.name.as_bytes()[..n]);
+        let name = rt2_formats::latin1::encode(&o.name);
+        let n = name.len().min(0x20);
+        h[0x23..0x23 + n].copy_from_slice(&name[..n]);
         h[0x23 + n] = 0;
         // `0x573f1c`: more than one network player.
         put_u32(&mut self.save.state, 0x3A34, 0);

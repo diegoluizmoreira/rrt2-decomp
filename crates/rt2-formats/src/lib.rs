@@ -3,6 +3,7 @@
 pub mod font;
 pub mod i18n;
 pub mod lad;
+pub mod latin1;
 pub mod lng;
 pub mod map;
 pub mod palette;

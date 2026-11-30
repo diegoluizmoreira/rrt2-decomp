@@ -38,11 +38,8 @@ pub(super) fn object_at(save: &Save, x: i32, y: i32) -> bool {
 }
 
 fn text_of(r: &Rec, from: usize, to: usize) -> String {
-    let bytes: Vec<u8> = (from..to)
-        .map(|o| r.u8(o))
-        .take_while(|&b| b != 0)
-        .collect();
-    String::from_utf8_lossy(&bytes).into_owned()
+    let bytes: Vec<u8> = (from..to).map(|o| r.u8(o)).collect();
+    rt2_formats::latin1::decode(&bytes)
 }
 
 /// The territory record of a map region.

@@ -105,9 +105,7 @@ pub struct Map {
 }
 
 pub(crate) fn c_string(raw: &[u8]) -> String {
-    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-    // Latin-1 is a superset of the ASCII text actually seen.
-    raw[..end].iter().map(|&b| b as char).collect()
+    crate::latin1::decode(raw)
 }
 
 impl Map {
