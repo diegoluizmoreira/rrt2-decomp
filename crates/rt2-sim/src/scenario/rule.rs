@@ -251,8 +251,9 @@ impl Rule {
                 f[0x64 + k * 0x15e + e] = b as u8;
             }
         }
+        // Texts are Latin-1 like the original's (the reader decodes them so: `map.rs` `c_string`).
         let blob = |s: &str| {
-            let mut v = s.as_bytes().to_vec();
+            let mut v = rt2_formats::latin1::encode(s);
             v.push(0);
             v
         };
