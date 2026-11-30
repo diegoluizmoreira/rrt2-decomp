@@ -24,11 +24,17 @@ fn state() -> Option<AppState> {
 }
 
 /// Como [`state`], com o pacote de mods `mods` (feature `brasil`) aplicado ao carregar as tabelas.
-fn state_com_mods(#[allow(unused_variables)] mods: Option<PathBuf>) -> Option<AppState> {
+fn state_com_mods(mods: Option<PathBuf>) -> Option<AppState> {
+    state_de("FDB_MAUA_MP2", mods)
+}
+
+/// O mapa da variável de ambiente `var` (um `.MP2` gerado por `fdb-mapa`), com o pacote de mods
+/// `mods` (feature `brasil`).
+fn state_de(var: &str, #[allow(unused_variables)] mods: Option<PathBuf>) -> Option<AppState> {
     let install = std::env::var_os("RT2_DIR")
         .map(PathBuf::from)
         .filter(|p| p.join("RT2_PLAT.EXE").is_file())?;
-    let mapa = std::env::var_os("FDB_MAUA_MP2")
+    let mapa = std::env::var_os(var)
         .map(PathBuf::from)
         .filter(|p| p.is_file())?;
     let assets = Arc::new(GameAssets::open(&install).ok()?);
@@ -613,4 +619,168 @@ fn receita_do_mod_muda_o_que_a_estacao_oferece() {
     assert_eq!(acucar_mod, 0.0, "com a receita: nada de açúcar");
     assert_eq!(nome_mod, "Café em grão");
     assert_ne!(nome, "Café em grão");
+}
+
+/// Capítulo 2 ("O caminho do café", `FDB_DPII_MP2`): estação junto ao porto da Corte e em
+/// Queimados, trilho entre elas antes de março de 1858 — a regra da inauguração marca a variável
+/// e, sem trem (sem carga), o capítulo termina em dezembro de 1864 com bronze. Imprime o custo do
+/// trilho e o caixa (balanceamento, D-038).
+#[test]
+fn dpii_corte_queimados_no_prazo_dispara_a_regra_e_o_bronze() {
+    let Some(mut s) = state_de("FDB_DPII_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_DPII_MP2 missing; skipping");
+        return;
+    };
+    assert_eq!(s.date_ym().0, 1855, "o capítulo começa em 1855");
+    s.found_with_defaults("Estrada de Ferro D. Pedro II");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let capital = caixa(&s);
+    let (cx, cy) = place(&s, "Corte");
+    let (qx, qy) = place(&s, "Queimados");
+    // O porto (forma 86) fica 7 tiles ao norte do ponto da Corte; a estação vai entre os dois.
+    let a = station_near(&mut s, cx, cy - 4);
+    let b = station_near(&mut s, qx, qy);
+    let apos_estacoes = caixa(&s);
+    assert!(s.show_tool("track", Some(a), Some(b)));
+    let plano = game(&s).build.plan.clone().expect("um plano de trilho");
+    assert!(
+        plano.error.is_none(),
+        "trilho Corte–Queimados: {:?}",
+        plano.error
+    );
+    s.apply_tool();
+    let apos_trilho = caixa(&s);
+    eprintln!(
+        "capital {capital:.0}; estações {a:?} {b:?} custaram {:.0}; trilho {:.0}; sobra {apos_trilho:.0}",
+        capital - apos_estacoes,
+        apos_estacoes - apos_trilho
+    );
+    assert!(
+        apos_trilho > 0.0,
+        "a empresa ainda pode comprar um trem (caixa > 0)"
+    );
+    for linha in oferta_das_estacoes(&s) {
+        eprintln!("  {linha}");
+    }
+    assert_eq!(company_var1(&s), 0);
+    while s.date_ym() < (1855, 3) {
+        s.advance_days(28);
+    }
+    assert_eq!(company_var1(&s), 1, "regra da inauguração disparou");
+    while s.date_ym() < (1865, 1) && st_u8(&s, GAME_OVER) == 0 {
+        s.advance_days(28);
+    }
+    let fim = st_u8(&s, GAME_OVER);
+    eprintln!("fim de jogo em {:?}: estado {fim}", s.date_ym());
+    assert_eq!(fim, 1, "sem carga: bronze");
+}
+
+/// Opera a linha já construída como o teste com trem de Mauá: compra um trem pelo diálogo, torres
+/// de água e areia nas estações 1 e 2 (se oferecidas), "Suggest" (até 4 vagões) em cada parada
+/// depois do primeiro mês e avança até `fim` ou até o fim de jogo. Imprime cargas e caixa por
+/// ano; devolve `(cargas, estado de fim de jogo)`.
+fn operar_com_um_trem(s: &mut AppState, co: i32, fim: (i32, i32)) -> (i32, u8) {
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    s.open_train_buy();
+    assert!(
+        matches!(game(s).dialogs.last(), Some(Dialog::TrainBuy { .. })),
+        "o diálogo de compra abriu"
+    );
+    assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let (ano0, mes0) = s.date_ym();
+    for estacao in [1, 2] {
+        let mask = s
+            .with_game(|save, data, _| bt::improvements(data, save, estacao, ano0, mes0))
+            .unwrap_or_default()
+            .iter()
+            .filter(|i| matches!(i.row, 10 | 11) && i.available && !i.owned)
+            .fold(0u32, |m, i| m | (1 << i.row));
+        if mask != 0 {
+            assert!(
+                s.issue(BuildCmd::Improve {
+                    station: estacao,
+                    mask
+                })
+                .is_ok()
+            );
+        }
+    }
+    eprintln!("trem e torres; caixa {:.0}", caixa(s));
+    let trem = game(s)
+        .world
+        .save_ref()
+        .unwrap()
+        .trains
+        .ordered()
+        .last()
+        .unwrap()
+        .slot as i32;
+    let mut sugerido = false;
+    let mut ano = ano0;
+    while s.date_ym() < fim && st_u8(s, GAME_OVER) == 0 {
+        s.advance_days(28);
+        if !sugerido {
+            for parada in 0..2 {
+                let auto = s
+                    .with_info(|i| i.auto_consist_for_stop(trem, parada))
+                    .unwrap_or_default();
+                let mut c = [0xffu8; 6];
+                for (slot, v) in c.iter_mut().zip(auto.iter().take(4)) {
+                    *slot = *v;
+                }
+                if !auto.is_empty() {
+                    let _ = s.issue(BuildCmd::StopCargo {
+                        train: trem,
+                        stop: parada as i32,
+                        cargo: c,
+                    });
+                }
+            }
+            sugerido = true;
+        }
+        let y = s.date_ym().0;
+        if y != ano {
+            eprintln!(
+                "{ano}: cargas {} caixa {:.0} var1 {}",
+                company_loads(s),
+                caixa(s),
+                company_var1(s)
+            );
+            ano = y;
+        }
+    }
+    (company_loads(s), st_u8(s, GAME_OVER))
+}
+
+/// Capítulo 2 com um trem na linha Corte–Queimados (açúcar do engenho para o porto): mede as
+/// cargas até dezembro de 1864 e confere que o capítulo termina com medalha (balanceamento,
+/// D-039).
+#[test]
+fn dpii_com_trem_corte_queimados_termina_com_medalha() {
+    let Some(mut s) = state_de("FDB_DPII_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_DPII_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("Estrada de Ferro D. Pedro II");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let (cx, cy) = place(&s, "Corte");
+    let (qx, qy) = place(&s, "Queimados");
+    let a = station_near(&mut s, cx, cy - 4);
+    let b = station_near(&mut s, qx, qy);
+    assert!(s.show_tool("track", Some(a), Some(b)));
+    s.apply_tool();
+    let (cargas, fim) = operar_com_um_trem(&mut s, co, (1865, 1));
+    eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
+    assert!(cargas > 0, "o trem transportou cargas");
+    assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
 }

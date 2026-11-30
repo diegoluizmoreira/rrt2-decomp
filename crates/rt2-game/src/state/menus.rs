@@ -230,13 +230,57 @@ pub(super) fn campaign_entries(install: &std::path::Path, set: usize) -> Vec<Ent
 }
 
 /// LNG ids of a campaign scenario's name and its three bonuses (`2765 + 4 i` for the Classic
-/// Campaign, `3100 + 4 i` for The Second Century; `default2.lng`).
+/// Campaign, `3100 + 4 i` for The Second Century; `default2.lng`). Other sets (the Brazilian
+/// one) have none: their names come from the map files.
 pub(super) fn campaign_text_ids(set: usize, index: usize) -> Option<(u32, [u32; 3])> {
-    (index < 18).then(|| {
+    (index < 18 && set < 2).then(|| {
         let base = if set == 1 { 3100 } else { 2765 };
         let b = base + 4 * index as u32;
         (b, [b + 1, b + 2, b + 3])
     })
+}
+
+/// Ferrovias do Brasil: the Brazilian campaign is set 2 of the campaign page.
+#[cfg(feature = "brasil")]
+pub(super) const SET_BRASIL: usize = 2;
+
+impl AppState {
+    /// The scenarios of campaign `set`: the install's `#NN` maps, or for the Brazilian set the
+    /// chapter maps of `FDB_CAMPANHA` in file-name order.
+    pub(super) fn campaign_list(&self, set: usize) -> Vec<Entry> {
+        #[cfg(feature = "brasil")]
+        if set == SET_BRASIL {
+            return self
+                .fdb_campanha
+                .as_deref()
+                .map(crate::catalog::list_maps_dir)
+                .unwrap_or_default();
+        }
+        campaign_entries(&self.install, set)
+    }
+
+    /// Names of the campaign sets offered (two in the original).
+    pub(super) fn campaign_set_names(&self) -> Vec<String> {
+        #[allow(unused_mut)]
+        let mut v = vec![
+            self.texts.a("Classic Campaign"),
+            self.texts.a("The Second Century"),
+        ];
+        #[cfg(feature = "brasil")]
+        if self.fdb_campanha.is_some() {
+            v.push("Ferrovias do Brasil".to_owned());
+        }
+        v
+    }
+
+    /// Tooltip of campaign set button `i`.
+    pub(super) fn campaign_set_tip(&self, i: usize) -> String {
+        match i {
+            0 => self.texts.get(3388, "Play a campaign."),
+            1 => self.texts.get(3386, "Play a campaign."),
+            _ => "Campanha histórica do Brasil, de Mauá (1852) em diante.".to_owned(),
+        }
+    }
 }
 
 /// Reads a scenario for the description panel.
@@ -274,7 +318,7 @@ impl AppState {
                 data.preview = entries.get(data.sel).and_then(load_preview);
             }
             Page::NewCampaign => {
-                entries = campaign_entries(&self.install, data.campaign.set);
+                entries = self.campaign_list(data.campaign.set);
                 data.campaign.scenario =
                     data.campaign.scenario.min(entries.len().saturating_sub(1));
                 data.preview = entries.get(data.campaign.scenario).and_then(load_preview);
@@ -360,7 +404,7 @@ impl AppState {
                 }
                 self.set_side(Side::None);
             }
-            a if (A_CAMP_SET..A_CAMP_SET + 2).contains(&a) => {
+            a if (A_CAMP_SET..A_CAMP_SET + self.campaign_set_names().len() as u32).contains(&a) => {
                 self.campaign_set((a - A_CAMP_SET) as usize)
             }
             a if (A_CAMP_DIFF..A_CAMP_DIFF + 3).contains(&a) => {
@@ -563,7 +607,8 @@ impl AppState {
             bonus,
         };
         self.start_flow(&path, StartMode::Campaign(setup, c));
-        if matches!(self.screen, Screen::Game(_)) {
+        // The intro clips exist for the two campaigns of the original only.
+        if matches!(self.screen, Screen::Game(_)) && set < 2 {
             let clip = if set == 1 {
                 format!("CAE{:02}", scenario + 1)
             } else {
@@ -1541,18 +1586,16 @@ impl AppState {
         let rowh = 30.0 * z;
         let left_w = ((w - 3.0 * pad) * 0.46).max(180.0);
         // Campaign choice and difficulty.
-        let names = [t.a("Classic Campaign"), t.a("The Second Century")];
-        let sw = (left_w - 6.0 * z) / 2.0;
+        let names = self.campaign_set_names();
+        let n_sets = names.len() as f32;
+        let sw = (left_w - 6.0 * z * (n_sets - 1.0)) / n_sets;
         for (i, n) in names.iter().enumerate() {
             let b = ui.add(
                 p,
                 toggle(n, mfont(1, z * 0.7), A_CAMP_SET + i as u32, camp.set == i),
                 at(pad + i as f32 * (sw + 6.0 * z), pad, sw, rowh),
             );
-            tips.push((
-                b,
-                t.get(if i == 0 { 3388 } else { 3386 }, "Play a campaign."),
-            ));
+            tips.push((b, self.campaign_set_tip(i)));
         }
         let diffs = [
             (2756, "Easy", 2645),
@@ -1796,22 +1839,21 @@ impl AppState {
         let z = mz(ch);
         let dark_ink = Color::rgb(0x1e, 0x18, 0x12);
         // Wooden lintel above whiteboard: campaign set choice.
-        let names = [t.a("Classic Campaign"), t.a("The Second Century")];
+        let names = self.campaign_set_names();
+        // The lintel span 322..680 shared by the sets (two: 176 wide, 182 apart, as the original).
+        let bw = (358.0 - 6.0 * (names.len() as f32 - 1.0)) / names.len() as f32;
         for (i, n) in names.iter().enumerate() {
             let b = ui.add(
                 root,
                 button(n, mfont(1, s * 0.68), A_CAMP_SET + i as u32, None),
                 at(
-                    (322.0 + i as f32 * 182.0) * s,
+                    (322.0 + i as f32 * (bw + 6.0)) * s,
                     228.0 * s,
-                    176.0 * s,
+                    bw * s,
                     26.0 * s,
                 ),
             );
-            tips.push((
-                b,
-                t.get(if i == 0 { 3388 } else { 3386 }, "Play a campaign."),
-            ));
+            tips.push((b, self.campaign_set_tip(i)));
         }
         // Top of whiteboard: difficulty choice.
         let diffs = [
@@ -2159,9 +2201,7 @@ impl AppState {
     /// tests and screenshots.
     #[allow(dead_code)]
     pub(super) fn first_campaign_path(&self, set: usize) -> Option<PathBuf> {
-        campaign_entries(&self.install, set)
-            .first()
-            .map(|e| e.path.clone())
+        self.campaign_list(set).first().map(|e| e.path.clone())
     }
 }
 

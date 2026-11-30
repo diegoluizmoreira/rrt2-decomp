@@ -257,6 +257,10 @@ pub struct AppState {
     /// (`FDB_MODS`); `None` = tabelas do executável sem mudança.
     #[cfg(feature = "brasil")]
     pub(crate) mods: Option<PathBuf>,
+    /// Ferrovias do Brasil: pasta dos capítulos da campanha brasileira (`FDB_CAMPANHA`), o conjunto 2
+    /// da tela de campanha; `None` = só as duas campanhas do jogo.
+    #[cfg(feature = "brasil")]
+    pub(crate) fdb_campanha: Option<PathBuf>,
     vehicle_names: Arc<Vec<String>>,
     /// Live layer update for the renderer: (frame, reset interpolation).
     pending_live: Option<(LiveFrame, bool)>,
@@ -361,6 +365,8 @@ impl AppState {
             data: None,
             #[cfg(feature = "brasil")]
             mods: std::env::var_os("FDB_MODS").map(PathBuf::from),
+            #[cfg(feature = "brasil")]
+            fdb_campanha: std::env::var_os("FDB_CAMPANHA").map(PathBuf::from),
             vehicle_names: Arc::default(),
             pending_live: None,
             live_alpha: 1.0,
@@ -1975,6 +1981,8 @@ mod buy_tests;
 mod editor_panel_tests;
 #[cfg(test)]
 mod editor_tests;
+#[cfg(all(test, feature = "brasil"))]
+mod fdb_campanha_tests;
 #[cfg(test)]
 mod fdb_maua_tests;
 #[cfg(test)]

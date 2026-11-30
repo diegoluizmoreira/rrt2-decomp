@@ -56,8 +56,19 @@ pub fn map_title(map: &Map, path: &Path) -> String {
         .unwrap_or_else(|| stem(path))
 }
 
+/// Ferrovias do Brasil: os mapas de uma pasta qualquer (capítulos da campanha brasileira), em ordem
+/// de nome de arquivo, com o mesmo título de [`list_maps`].
+#[cfg(feature = "brasil")]
+pub fn list_maps_dir(dir: &Path) -> Vec<Entry> {
+    entries_of(files(dir, &["map", "mp2"]))
+}
+
 pub fn list_maps(install: &Path) -> Vec<Entry> {
-    files(&install.join("maps"), &["map", "mp2"])
+    entries_of(files(&install.join("maps"), &["map", "mp2"]))
+}
+
+fn entries_of(paths: Vec<PathBuf>) -> Vec<Entry> {
+    paths
         .into_iter()
         .map(|path| {
             let title = std::fs::read(&path)

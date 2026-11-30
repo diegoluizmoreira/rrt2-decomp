@@ -14,6 +14,10 @@ pub const GOLD: u8 = 3;
 /// File name inside the saves folder.
 pub const FILE: &str = "campaign-medals.txt";
 
+/// Campaign sets: the two of the original, plus the Brazilian one of Ferrovias do Brasil (feature
+/// `brasil`, set 2).
+pub const SETS: usize = if cfg!(feature = "brasil") { 3 } else { 2 };
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
     medals: BTreeMap<(usize, usize), u8>,
@@ -26,7 +30,7 @@ impl Progress {
             let mut it = line.split_whitespace().map(str::parse::<usize>);
             if let (Some(Ok(set)), Some(Ok(index)), Some(Ok(rank))) =
                 (it.next(), it.next(), it.next())
-                && set < 2
+                && set < SETS
                 && index < 18
                 && (1..=3).contains(&rank)
             {
