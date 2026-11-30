@@ -35,6 +35,10 @@ pub struct Cenario {
     /// (`industry_slot_active`); o motor não recalcula a lista a partir do mapa.
     #[serde(default)]
     pub ativar_cargas: Vec<usize>,
+    /// Restrições gerais a liberar (índice `i` de `0x5706a9 + i`, 0..21, docs/spec/finance.md 13.9;
+    /// ex.: 6 emitir debêntures, 7 resgatá-las). O modelo pode trazer algumas bloqueadas.
+    #[serde(default)]
+    pub permitir: Vec<usize>,
     #[serde(default, rename = "porto")]
     pub portos: Vec<Porto>,
     #[serde(default, rename = "industria")]
@@ -755,9 +759,12 @@ lon = -43.5
         let com_cargas = com_industrias.replace(
             "locomotivas = [4]",
             "locomotivas = [4]
-ativar_cargas = [21]",
+ativar_cargas = [21]
+permitir = [6, 7]",
         );
         let r = Receita::ler(&com_cargas).unwrap();
-        assert_eq!(r.cenario.unwrap().ativar_cargas, vec![21]);
+        let c = r.cenario.unwrap();
+        assert_eq!(c.ativar_cargas, vec![21]);
+        assert_eq!(c.permitir, vec![6, 7]);
     }
 }

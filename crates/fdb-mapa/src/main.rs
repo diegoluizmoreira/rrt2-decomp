@@ -373,6 +373,18 @@ fn cenario(
         .filter(|&k| s.state[CARGAS_ATIVAS + k] != 0)
         .collect();
     println!("cargas ativas: {ativas:?}");
+    for &i in &c.permitir {
+        anyhow::ensure!(
+            i < editor::PERMISSION_COUNT,
+            "permitir: restrição {i} fora da faixa (0..{})",
+            editor::PERMISSION_COUNT
+        );
+        editor::set_permission(s, i, true);
+    }
+    let bloqueadas: Vec<usize> = (0..editor::PERMISSION_COUNT)
+        .filter(|&i| !editor::permission(s, i))
+        .collect();
+    println!("restrições bloqueadas: {bloqueadas:?}");
     for p in &c.portos {
         opts::set_port_annual(s, p.linha, p.anual);
         opts::set_port_supplied(s, p.linha, p.fornece.unwrap_or(opts::NO_CARGO));

@@ -684,6 +684,16 @@ fn dpii_corte_queimados_no_prazo_dispara_a_regra_e_o_bronze() {
 /// depois do primeiro mês e avança até `fim` ou até o fim de jogo. Imprime cargas e caixa por
 /// ano; devolve `(cargas, estado de fim de jogo)`.
 fn operar_com_um_trem(s: &mut AppState, co: i32, fim: (i32, i32)) -> (i32, u8) {
+    operar_com_um_trem_e(s, co, fim, |_| {})
+}
+
+/// Como `operar_com_um_trem`, chamando `a_cada_mes` depois de cada mês (obras durante a partida).
+fn operar_com_um_trem_e(
+    s: &mut AppState,
+    co: i32,
+    fim: (i32, i32),
+    mut a_cada_mes: impl FnMut(&mut AppState),
+) -> (i32, u8) {
     let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
     s.open_train_buy();
     assert!(
@@ -726,6 +736,24 @@ fn operar_com_um_trem(s: &mut AppState, co: i32, fim: (i32, i32)) -> (i32, u8) {
     let mut ano = ano0;
     while s.date_ym() < fim && st_u8(s, GAME_OVER) == 0 {
         s.advance_days(28);
+        a_cada_mes(s);
+        if std::env::var_os("FDB_TRACE_TREM").is_some() {
+            let save = game(s).world.save_ref().unwrap();
+            if let Some(r) = save.trains.ordered().last() {
+                let t = bt::Rec(&r.data);
+                eprintln!(
+                    "  {:?} vel {:.1} parado {} água {:.0} areia {:.0} quebrado {} estado {} parada {}",
+                    s.date_ym(),
+                    f64::from(t.i32(0x69)) / 65536.0,
+                    t.u8(0x99),
+                    t.f32(0xd7),
+                    t.f32(0xcf),
+                    t.u8(0xed),
+                    t.u8(0xbc),
+                    t.u8(0x45)
+                );
+            }
+        }
         if !sugerido {
             for parada in 0..2 {
                 let auto = s
@@ -753,6 +781,11 @@ fn operar_com_um_trem(s: &mut AppState, co: i32, fim: (i32, i32)) -> (i32, u8) {
                 caixa(s),
                 company_var1(s)
             );
+            if std::env::var_os("FDB_TRACE_TREM").is_some() {
+                for e in oferta_das_estacoes(s).into_iter().chain(lotes_esperando(s)) {
+                    eprintln!("  {e}");
+                }
+            }
             ano = y;
         }
     }
@@ -783,6 +816,76 @@ fn dpii_com_trem_corte_queimados_termina_com_medalha() {
     eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
     assert!(cargas > 0, "o trem transportou cargas");
     assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
+}
+
+/// Capítulo 2, ouro com a estratégia em etapas: Corte–Queimados no início, um segundo trem em 1857 (com uma
+/// debênture) e, em junho de 1861, a extensão por Belém até Barra do Piraí, paga com o lucro e
+/// outra debênture. O ouro pede Barra do Piraí ligada e 16 cargas até dezembro de 1864 (D-039,
+/// D-054).
+#[test]
+fn dpii_em_etapas_ate_barra_do_pirai_termina_com_ouro() {
+    let Some(mut s) = state_de("FDB_DPII_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_DPII_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("Estrada de Ferro D. Pedro II");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let (cx, cy) = place(&s, "Corte");
+    let (qx, qy) = place(&s, "Queimados");
+    let corte = station_near(&mut s, cx, cy - 4);
+    let queimados = station_near(&mut s, qx, qy);
+    assert!(s.show_tool("track", Some(corte), Some(queimados)));
+    s.apply_tool();
+    let debenture = |s: &mut AppState| {
+        s.fin_act(super::dialogs::fin::FinAct::Bond, co);
+        let ok = s.fin_activated(super::dialogs::fin::A_FIN_OK);
+        while s.has_dialog() {
+            s.close_dialog();
+        }
+        eprintln!("debênture: {ok}; caixa {:.0}", caixa(s));
+    };
+    let ligar = |s: &mut AppState, de: (i32, i32), nome: &str| -> (i32, i32) {
+        let (x, y) = place(s, nome);
+        let e = station_near(s, x, y);
+        let antes = caixa(s);
+        assert!(s.show_tool("track", Some(de), Some(e)));
+        let plano = game(s).build.plan.clone().expect("plano");
+        assert!(plano.error.is_none(), "{nome}: {:?}", plano.error);
+        s.apply_tool();
+        eprintln!(
+            "trilho até {nome}: {:.0}; caixa {:.0}",
+            antes - caixa(s),
+            caixa(s)
+        );
+        e
+    };
+    let mut segundo = false;
+    let mut estendido = false;
+    let (cargas, fim) = operar_com_um_trem_e(&mut s, co, (1865, 1), |s| {
+        if !segundo && s.date_ym() >= (1857, 1) {
+            debenture(s);
+            s.open_train_buy();
+            assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            eprintln!("segundo trem; caixa {:.0}", caixa(s));
+            segundo = true;
+        }
+        if !estendido && s.date_ym() >= (1861, 6) {
+            debenture(s);
+            let belem = ligar(s, queimados, "Belém");
+            ligar(s, belem, "Barra do Piraí");
+            estendido = true;
+        }
+    });
+    eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
+    assert!(estendido, "a extensão foi construída");
+    assert_eq!(fim, 3, "terminou com ouro");
 }
 
 /// Capítulo 3 ("O açúcar de Pernambuco", `FDB_RECIFE_MP2`): estação de Cinco Pontas junto ao
@@ -865,4 +968,78 @@ fn recife_com_trem_cinco_pontas_cabo_termina_com_medalha() {
     eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
     assert!(cargas > 0, "o trem transportou cargas");
     assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
+}
+
+/// Lotes esperando em cada estação (`+0x61`, u16 por carga) e paradas/vagões de cada trem —
+/// diagnóstico de balanceamento.
+fn lotes_esperando(s: &AppState) -> Vec<String> {
+    let save = game(s).world.save_ref().unwrap();
+    save.stations
+        .ordered()
+        .map(|r| {
+            let st = bt::Rec(&r.data);
+            let l: Vec<String> = (0..44)
+                .filter(|&c| st.u16(0x61 + 2 * c) != 0)
+                .map(|c| format!("{c}:{}", st.u16(0x61 + 2 * c)))
+                .collect();
+            format!("estação {}: lotes esperando {l:?}", st.i32(0))
+        })
+        .collect()
+}
+
+/// Capítulo 3, medição do ouro com a estratégia em etapas: trilho até o Cabo e Escada no início
+/// (com uma debênture), um trem no trecho Cinco Pontas–Cabo e, em junho de 1861, a extensão por
+/// Ribeirão até Una paga com o lucro. O ouro pede Una ligada e 16 cargas até dezembro de 1862
+/// (D-049, D-052, D-054).
+#[test]
+fn recife_em_etapas_ate_una_termina_com_ouro() {
+    let Some(mut s) = state_de("FDB_RECIFE_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_RECIFE_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("Recife and São Francisco");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let (px, py) = place(&s, "Cinco Pontas");
+    let cinco_pontas = station_near(&mut s, px + 5, py - 1);
+    let ligar = |s: &mut AppState, de: (i32, i32), nome: &str| -> (i32, i32) {
+        let (x, y) = place(s, nome);
+        let e = station_near(s, x, y);
+        let antes = caixa(s);
+        assert!(s.show_tool("track", Some(de), Some(e)));
+        let plano = game(s).build.plan.clone().expect("plano");
+        assert!(plano.error.is_none(), "{nome}: {:?}", plano.error);
+        s.apply_tool();
+        eprintln!(
+            "trilho até {nome}: {:.0}; caixa {:.0}",
+            antes - caixa(s),
+            caixa(s)
+        );
+        e
+    };
+    let cabo = ligar(&mut s, cinco_pontas, "Cabo");
+    // Debênture de 500 mil (D-054).
+    s.fin_act(super::dialogs::fin::FinAct::Bond, co);
+    assert!(
+        s.fin_activated(super::dialogs::fin::A_FIN_OK),
+        "debênture emitida"
+    );
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let escada = ligar(&mut s, cabo, "Escada");
+    let mut estendido = false;
+    let (cargas, fim) = operar_com_um_trem_e(&mut s, co, (1863, 1), |s| {
+        if !estendido && s.date_ym() >= (1861, 6) {
+            let ribeirao = ligar(s, escada, "Ribeirão");
+            ligar(s, ribeirao, "Una");
+            estendido = true;
+        }
+    });
+    eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
+    assert!(estendido, "a extensão foi construída");
+    assert_eq!(fim, 3, "terminou com ouro");
 }
