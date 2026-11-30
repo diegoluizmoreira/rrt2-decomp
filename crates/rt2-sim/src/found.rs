@@ -239,10 +239,10 @@ pub struct FoundCompany {
 }
 
 impl FoundCompany {
-    /// Packet with a name given as text (cut at 30 bytes).
+    /// Packet with a name given as text (Latin-1, cut at 30 bytes).
     pub fn new(person: i32, name: &str, color: i32, capital: i32, player_investment: i32) -> Self {
         let mut n = [0u8; 31];
-        for (d, s) in n.iter_mut().take(30).zip(name.bytes()) {
+        for (d, s) in n.iter_mut().take(30).zip(rt2_formats::latin1::encode(name)) {
             *d = s;
         }
         FoundCompany {

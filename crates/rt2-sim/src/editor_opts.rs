@@ -159,12 +159,11 @@ pub fn player_slots(s: &Save) -> Vec<u16> {
 }
 
 fn cstr(b: &[u8]) -> String {
-    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-    String::from_utf8_lossy(&b[..end]).into_owned()
+    rt2_formats::latin1::decode(b)
 }
 
 fn put_cstr(b: &mut [u8], text: &str, max: usize) {
-    let bytes = text.as_bytes();
+    let bytes = rt2_formats::latin1::encode(text);
     let n = bytes.len().min(max);
     // `_strncpy(dst, src, max)`: copies up to `max` bytes and pads with NULs.
     b[..max].fill(0);
@@ -727,9 +726,10 @@ pub fn robber(s: &Save, k: usize) -> Option<(String, u16)> {
 pub fn set_robber_name(s: &mut Save, k: usize, name: &str) {
     let o = ST_ROBBERS + 0x18 * k;
     if k < ROBBER_COUNT && s.state.len() >= o + 0x18 {
+        let name = rt2_formats::latin1::encode(name);
         let n = name.len().min(ROBBER_NAME_LEN);
         s.state[o..o + ROBBER_NAME_LEN].fill(0);
-        s.state[o..o + n].copy_from_slice(&name.as_bytes()[..n]);
+        s.state[o..o + n].copy_from_slice(&name[..n]);
         s.state[o + ROBBER_NAME_LEN] = 0;
     }
 }

@@ -932,9 +932,10 @@ pub fn new_place_record(
     d
 }
 
-/// Writes the NUL-terminated name of a place record (`+0x16`, 22 bytes up to the size class).
+/// Writes the NUL-terminated Latin-1 name of a place record (`+0x16`, 22 bytes up to the size
+/// class).
 pub fn set_place_name(d: &mut [u8], name: &str) {
-    let b = name.as_bytes();
+    let b = rt2_formats::latin1::encode(name);
     let n = b.len().min(place::NAME_LEN - 1);
     d[place::NAME..place::NAME + place::NAME_LEN].fill(0);
     d[place::NAME..place::NAME + n].copy_from_slice(&b[..n]);
@@ -942,9 +943,7 @@ pub fn set_place_name(d: &mut [u8], name: &str) {
 
 /// The name of a place record.
 pub fn place_name(d: &[u8]) -> String {
-    let b = &d[place::NAME..place::NAME + place::NAME_LEN];
-    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-    String::from_utf8_lossy(&b[..end]).into_owned()
+    rt2_formats::latin1::decode(&d[place::NAME..place::NAME + place::NAME_LEN])
 }
 
 /// The place whose marker sits on tile `(x, y)` (structure kind 5 of the tile, `0x42f5f0`), 0 if
@@ -987,14 +986,12 @@ pub mod territory {
 
 /// The name of a territory record.
 pub fn territory_name(d: &[u8]) -> String {
-    let b = &d[territory::NAME..territory::NAME + territory::NAME_LEN];
-    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-    String::from_utf8_lossy(&b[..end]).into_owned()
+    rt2_formats::latin1::decode(&d[territory::NAME..territory::NAME + territory::NAME_LEN])
 }
 
-/// Writes a territory name (`+4`, NUL-terminated, 31 bytes at most).
+/// Writes a territory name (`+4`, NUL-terminated Latin-1, 31 bytes at most).
 pub fn set_territory_name(d: &mut [u8], name: &str) {
-    let b = name.as_bytes();
+    let b = rt2_formats::latin1::encode(name);
     let n = b.len().min(territory::NAME_LEN - 1);
     d[territory::NAME..territory::NAME + territory::NAME_LEN].fill(0);
     d[territory::NAME..territory::NAME + n].copy_from_slice(&b[..n]);
@@ -1015,14 +1012,14 @@ pub mod header {
 }
 
 fn read_cstr(b: &[u8]) -> String {
-    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-    String::from_utf8_lossy(&b[..end]).into_owned()
+    rt2_formats::latin1::decode(b)
 }
 
 fn write_cstr(b: &mut [u8], text: &str) {
     b.fill(0);
-    let n = text.len().min(b.len() - 1);
-    b[..n].copy_from_slice(&text.as_bytes()[..n]);
+    let bytes = rt2_formats::latin1::encode(text);
+    let n = bytes.len().min(b.len() - 1);
+    b[..n].copy_from_slice(&bytes[..n]);
 }
 
 /// The short name of the map (header `+0x4`).

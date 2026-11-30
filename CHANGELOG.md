@@ -4,6 +4,8 @@ Entry format: `- <Kind>: text`, where Kind is Feature, Improved, Change, Fix, Do
 
 ## Unreleased
 
+- Fix: names typed in the editor (places, territories, map name and description, players, robber barons) and new company names are stored as Latin-1 like the original writes them, and the editor reads them back as Latin-1; before, the editor wrote UTF-8, so the game showed "MauÃ¡" for "Mauá" and accented names of the original maps showed `�` in the editor.
+
 ## v0.6.0 — 2026-11-19
 
 - Feature: automatic demand-matched car pre-fill when adding stops in `TrainEdit`, plus live YTD train profit (`+0xfd`), class/speed/cars in the main window's Trains tab, and an expand/collapse toggle (`mwexpand`) on the center box.
