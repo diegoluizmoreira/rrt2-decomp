@@ -1486,3 +1486,108 @@ fn leopoldina_em_etapas_ate_cataguases_termina_com_ouro() {
     assert!(estendido, "a extensão foi construída");
     assert_eq!(fim, 3, "terminou com ouro");
 }
+
+/// Capítulo 7 ("Trilhos no território Kaingang", `FDB_NOROESTE_MP2`): estação em Bauru junto aos
+/// armazéns do entroncamento e em Lins junto à lavoura; trilho e um trem até o fim de 1910
+/// (D-093, D-099).
+#[test]
+fn noroeste_bauru_lins_com_trem_termina_com_medalha() {
+    let Some(mut s) = state_de("FDB_NOROESTE_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_NOROESTE_MP2 missing; skipping");
+        return;
+    };
+    assert_eq!(s.date_ym().0, 1905, "o capítulo começa em 1905");
+    s.found_with_defaults("Noroeste do Brasil");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let capital = caixa(&s);
+    let (bx, by) = place(&s, "Bauru");
+    let bauru = station_near(&mut s, bx + 2, by + 1);
+    let lins = estacao_na_borda(&mut s, "Lins");
+    let apos_estacoes = caixa(&s);
+    assert!(s.show_tool("track", Some(bauru), Some(lins)));
+    let plano = game(&s).build.plan.clone().expect("plano");
+    assert!(plano.error.is_none(), "{:?}", plano.error);
+    s.apply_tool();
+    eprintln!(
+        "capital {capital:.0}; estações {:.0}; trilho {:.0}; sobra {:.0}",
+        capital - apos_estacoes,
+        apos_estacoes - caixa(&s),
+        caixa(&s)
+    );
+    for e in oferta_das_estacoes(&s) {
+        eprintln!("{e}");
+    }
+    let (cargas, fim) = operar_com_um_trem(&mut s, co, (1911, 1));
+    eprintln!(
+        "fim em {:?}: estado {fim}; cargas {cargas}; var1 {}",
+        s.date_ym(),
+        company_var1(&s)
+    );
+    assert_eq!(company_var1(&s), 1, "a regra do prazo disparou");
+    assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
+}
+
+/// Capítulo 7, ouro: Bauru–Lins no início, segundo trem em 1906 e, em 1907, a extensão por
+/// Penápolis até Araçatuba (com uma debênture e torres nas estações novas): 15 cargas (D-093, D-099).
+#[test]
+fn noroeste_em_etapas_ate_aracatuba_termina_com_ouro() {
+    let Some(mut s) = state_de("FDB_NOROESTE_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_NOROESTE_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("Noroeste do Brasil");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let (bx, by) = place(&s, "Bauru");
+    let bauru = station_near(&mut s, bx + 2, by + 1);
+    let lins = estacao_na_borda(&mut s, "Lins");
+    assert!(s.show_tool("track", Some(bauru), Some(lins)));
+    s.apply_tool();
+    let ligar = |s: &mut AppState, de: (i32, i32), nome: &str| -> (i32, i32) {
+        let e = estacao_na_borda(s, nome);
+        let antes = caixa(s);
+        assert!(s.show_tool("track", Some(de), Some(e)));
+        let plano = game(s).build.plan.clone().expect("plano");
+        assert!(plano.error.is_none(), "{nome}: {:?}", plano.error);
+        s.apply_tool();
+        torres(s, e);
+        eprintln!(
+            "trilho até {nome}: {:.0}; caixa {:.0}",
+            antes - caixa(s),
+            caixa(s)
+        );
+        e
+    };
+    let mut segundo = false;
+    let mut estendido = false;
+    let (cargas, fim) = operar_com_um_trem_e(&mut s, co, (1911, 1), |s| {
+        if !segundo && s.date_ym() >= (1906, 1) {
+            s.open_train_buy();
+            assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            segundo = true;
+        }
+        if !estendido && s.date_ym() >= (1907, 1) {
+            s.fin_act(super::dialogs::fin::FinAct::Bond, co);
+            let _ = s.fin_activated(super::dialogs::fin::A_FIN_OK);
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            let penapolis = ligar(s, lins, "Penápolis");
+            ligar(s, penapolis, "Araçatuba");
+            estendido = true;
+        }
+    });
+    eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
+    assert!(estendido, "a extensão foi construída");
+    assert_eq!(fim, 3, "terminou com ouro");
+}
