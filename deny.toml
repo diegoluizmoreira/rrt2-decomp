@@ -1,0 +1,33 @@
+# cargo-deny (fork Ferrovias do Brasil): `cargo deny check licenses`.
+# Licenças aceitas = compatíveis com GPL-3.0-or-later para o que entra no `rrt2`.
+
+[graph]
+# rt2-oracle (Unicorn, GPL-2.0) é ferramenta de desenvolvimento e nunca é distribuído.
+exclude = ["rt2-oracle"]
+
+[licenses]
+allow = [
+    "GPL-3.0-or-later",
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unlicense",
+    "Unicode-3.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

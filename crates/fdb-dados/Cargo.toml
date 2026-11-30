@@ -1,0 +1,18 @@
+[package]
+name = "fdb-dados"
+description = "Ferrovias do Brasil: catálogo de dados históricos (fato/estimativa/balanceamento) e validação do conteúdo brasileiro"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "fdb-validar"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true
