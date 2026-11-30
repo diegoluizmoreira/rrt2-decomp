@@ -793,6 +793,7 @@ name = "fdb-mods"
 version = "0.6.0"
 dependencies = [
  "rt2-sim",
+ "serde",
  "toml",
 ]
 

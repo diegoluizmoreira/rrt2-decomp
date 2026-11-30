@@ -1546,13 +1546,17 @@ impl AppState {
                 let r = fdb_mods::aplicar_pasta(&mut data, pasta)
                     .map_err(|e| anyhow::anyhow!("mods do Ferrovias do Brasil: {e}"))?;
                 eprintln!(
-                    "fdb-mods: {} arquivo(s) de {}, {} nome(s)",
+                    "fdb-mods: {} arquivo(s) de {}, {} nome(s), {} entrada(s) de tabela",
                     r.arquivos.len(),
                     pasta.display(),
-                    r.nomes.len()
+                    r.nomes.len(),
+                    r.tabelas.len()
                 );
                 for (id, nome) in r.nomes {
                     self.texts.sobrepor(id, nome);
+                }
+                for (tabela, i, nome) in r.tabelas {
+                    self.texts.sobrepor_tabela(&tabela, i, nome);
                 }
             }
             self.data = Some(data);

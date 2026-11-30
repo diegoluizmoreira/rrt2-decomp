@@ -534,3 +534,83 @@ fn pacote_de_mods_renomeia_a_locomotiva_no_dialogo_de_compra() {
     );
     eprintln!("locomotiva 4: sem mods \"{sem}\", com o pacote \"{com}\"");
 }
+
+/// Oferta anual da carga `c` na estação de ordem `i` (`+0xb9`, f32 por carga).
+#[cfg(feature = "brasil")]
+fn oferta(s: &AppState, i: usize, c: usize) -> f32 {
+    let save = game(s).world.save_ref().unwrap();
+    let r = save.stations.ordered().nth(i).expect("estação");
+    bt::Rec(&r.data).f32(0xb9 + 4 * c)
+}
+
+/// Feature `brasil`, cadeia produtiva por mod: o engenho (tipo 33) passa a produzir café (21)
+/// em vez de açúcar (23). Com as estações de Mauá e de Fragoso construídas e um ano de jogo, a
+/// estação de Fragoso — que tem o engenho no raio — oferece café e deixa de oferecer açúcar; o
+/// nome da carga trocado pelo pacote aparece no texto da tabela.
+#[cfg(feature = "brasil")]
+#[test]
+fn receita_do_mod_muda_o_que_a_estacao_oferece() {
+    const ACUCAR: usize = 23;
+    const CAFE: usize = 21;
+    let Some(install) = std::env::var_os("RT2_DIR").map(PathBuf::from) else {
+        eprintln!("skipping: sem RT2_DIR");
+        return;
+    };
+    let Some(exe) = std::fs::read(install.join("RT2_PLAT.EXE"))
+        .ok()
+        .and_then(|b| rt2_sim::exe::Exe::from_bytes(b).ok())
+    else {
+        eprintln!("skipping: sem RT2_PLAT.EXE");
+        return;
+    };
+    // Todo slot do engenho que produz açúcar passa a produzir café (nos dois conjuntos).
+    let tabelas = GameData::load(&exe).unwrap();
+    let mut toml = String::from("[[industrias]]\nid = 33\n");
+    for (k, sl) in tabelas.industries[0][33].slots.iter().enumerate() {
+        if usize::from(sl.output) == ACUCAR {
+            toml.push_str(&format!(
+                "[[industrias.saidas]]\nslot = {k}\nproduto = {CAFE}\n"
+            ));
+        }
+    }
+    assert!(toml.contains("saidas"), "o engenho produz açúcar no jogo");
+    toml.push_str(&format!(
+        "[[cargas]]\nid = {CAFE}\nnome = \"Café em grão\"\n"
+    ));
+    let pasta = std::env::temp_dir().join(format!("fdb-mods-receita-{}", std::process::id()));
+    std::fs::create_dir_all(&pasta).unwrap();
+    std::fs::write(pasta.join("20-receita.toml"), &toml).unwrap();
+
+    let medir = |mods: Option<PathBuf>| -> Option<(f32, f32, String)> {
+        let mut s = state_com_mods(mods)?;
+        s.found_with_defaults("Imperial Companhia");
+        while s.has_dialog() {
+            s.close_dialog();
+        }
+        let (mx, my) = place(&s, "Mauá");
+        let (fx, fy) = place(&s, "Fragoso");
+        station_near(&mut s, mx, my + 2);
+        station_near(&mut s, fx - 2, fy + 3);
+        while s.date_ym() < (1853, 2) {
+            s.advance_days(28);
+        }
+        let nome = s.texts.table("CARGO_TYPES", CAFE as u32, "?");
+        Some((oferta(&s, 1, ACUCAR), oferta(&s, 1, CAFE), nome))
+    };
+    let Some((acucar_mod, cafe_mod, nome_mod)) = medir(Some(pasta.clone())) else {
+        std::fs::remove_dir_all(&pasta).ok();
+        eprintln!("skipping: sem FDB_MAUA_MP2");
+        return;
+    };
+    let (acucar, cafe, nome) = medir(None).unwrap();
+    std::fs::remove_dir_all(&pasta).ok();
+    eprintln!(
+        "Fragoso em 1853-02: sem mod açúcar {acucar:.1}, café {cafe:.1} (\"{nome}\"); \
+         com a receita açúcar {acucar_mod:.1}, café {cafe_mod:.1} (\"{nome_mod}\")"
+    );
+    assert!(acucar > 0.0 && cafe == 0.0, "sem mod: o engenho dá açúcar");
+    assert!(cafe_mod > 0.0, "com a receita: Fragoso oferece café");
+    assert_eq!(acucar_mod, 0.0, "com a receita: nada de açúcar");
+    assert_eq!(nome_mod, "Café em grão");
+    assert_ne!(nome, "Café em grão");
+}

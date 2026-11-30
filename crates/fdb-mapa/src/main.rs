@@ -345,6 +345,20 @@ fn cenario(
         opts::set_engine_allowed(s, e, c.locomotivas.contains(&e));
     }
     println!("locomotivas liberadas: {:?}", c.locomotivas);
+    // `cargo_enabled` (`0x5705d5` = estado `+0xed`, um byte por carga; trainstep/supply.rs).
+    const CARGAS_ATIVAS: usize = 0xed;
+    for &carga in &c.ativar_cargas {
+        anyhow::ensure!(
+            carga < rt2_sim::cargo::CARGO_COUNT,
+            "ativar_cargas: carga {carga} fora da tabela (0..{})",
+            rt2_sim::cargo::CARGO_COUNT
+        );
+        s.state[CARGAS_ATIVAS + carga] = 1;
+    }
+    let ativas: Vec<usize> = (0..rt2_sim::cargo::CARGO_COUNT)
+        .filter(|&k| s.state[CARGAS_ATIVAS + k] != 0)
+        .collect();
+    println!("cargas ativas: {ativas:?}");
     for p in &c.portos {
         opts::set_port_annual(s, p.linha, p.anual);
         opts::set_port_supplied(s, p.linha, p.fornece.unwrap_or(opts::NO_CARGO));

@@ -30,6 +30,11 @@ pub struct Cenario {
     pub locomotivas: Vec<usize>,
     /// Caixa pessoal inicial de cada jogador (alimenta o capital da empresa na fundação).
     pub caixa_jogador: Option<f64>,
+    /// Cargas a ligar na lista `cargo_enabled` do save (`0x5705d5`, estado `+0xed`, 46 bytes), além
+    /// das que o modelo já traz. Um slot de indústria só produz se a carga dele estiver ligada
+    /// (`industry_slot_active`); o motor não recalcula a lista a partir do mapa.
+    #[serde(default)]
+    pub ativar_cargas: Vec<usize>,
     #[serde(default, rename = "porto")]
     pub portos: Vec<Porto>,
     #[serde(default, rename = "industria")]
@@ -571,5 +576,16 @@ lon = -43.5
         assert_eq!(ind[0].perto_de.as_deref(), Some("Magé"));
         assert_eq!((ind[0].dx, ind[0].dy), (-1, 2));
         assert_eq!((ind[1].lat, ind[1].dx), (Some(-22.5), 0));
+        assert!(
+            r.cenario.as_ref().unwrap().ativar_cargas.is_empty(),
+            "padrão: nenhuma"
+        );
+        let com_cargas = com_industrias.replace(
+            "locomotivas = [4]",
+            "locomotivas = [4]
+ativar_cargas = [21]",
+        );
+        let r = Receita::ler(&com_cargas).unwrap();
+        assert_eq!(r.cenario.unwrap().ativar_cargas, vec![21]);
     }
 }

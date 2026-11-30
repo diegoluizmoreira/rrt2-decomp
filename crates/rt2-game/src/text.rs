@@ -20,6 +20,9 @@ pub struct Texts {
     /// valem em qualquer idioma.
     #[cfg(feature = "brasil")]
     extra: std::collections::BTreeMap<u32, String>,
+    /// Ferrovias do Brasil: entradas de tabela LNG trocadas (nomes de carga), por `(tabela, índice)`.
+    #[cfg(feature = "brasil")]
+    extra_tabela: std::collections::BTreeMap<(String, u32), String>,
 }
 
 /// Known ids (`docs/formats/lng.md`; checked against the shipped `default2.lng`).
@@ -69,6 +72,8 @@ impl Texts {
             app: Default::default(),
             #[cfg(feature = "brasil")]
             extra: Default::default(),
+            #[cfg(feature = "brasil")]
+            extra_tabela: Default::default(),
         };
         t.set_locale(locale);
         t
@@ -176,8 +181,18 @@ impl Texts {
         self.extra.insert(id, texto);
     }
 
+    /// Ferrovias do Brasil: mostra `texto` no lugar da entrada `index` da tabela LNG `name`.
+    #[cfg(feature = "brasil")]
+    pub fn sobrepor_tabela(&mut self, name: &str, index: u32, texto: String) {
+        self.extra_tabela.insert((name.to_owned(), index), texto);
+    }
+
     /// Entry `index` of the named LNG table (`;tNAME_0` markers, lng.md), else `fallback`.
     pub fn table(&self, name: &str, index: u32, fallback: &str) -> String {
+        #[cfg(feature = "brasil")]
+        if let Some(s) = self.extra_tabela.get(&(name.to_owned(), index)) {
+            return s.clone();
+        }
         self.lng
             .as_ref()
             .and_then(|l| l.table_entry(name, index))

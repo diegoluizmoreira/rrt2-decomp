@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 rt2-sim.workspace = true
 toml = "0.8"
+serde = { version = "1", features = ["derive"] }
 
 [lints]
 workspace = true
