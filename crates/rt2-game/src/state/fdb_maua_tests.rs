@@ -1878,3 +1878,289 @@ fn elenco_brasileiro_no_dialogo_de_compra() {
         );
     }
 }
+
+// ---- Fechamento das etapas 05 a 08 (ADR 0006): salvar/carregar, determinismo, contas e cargas ----
+
+/// Os 9 capítulos: variável do mapa e a primeira linha de cada um (os mesmos cliques dos testes de
+/// prata).
+const CAPITULOS: [(&str, &str); 9] = [
+    ("FDB_MAUA_MP2", "Mauá"),
+    ("FDB_DPII_MP2", "D. Pedro II"),
+    ("FDB_RECIFE_MP2", "Recife"),
+    ("FDB_SPR_MP2", "São Paulo Railway"),
+    ("FDB_PAULISTA_MP2", "Paulista"),
+    ("FDB_LEOPOLDINA_MP2", "Leopoldina"),
+    ("FDB_NOROESTE_MP2", "Noroeste"),
+    ("FDB_MADEIRA_MP2", "Madeira-Mamoré"),
+    ("FDB_VITORIA_MP2", "Vitória a Minas"),
+];
+
+/// Funda a empresa e constrói a primeira linha do capítulo `var`.
+fn primeira_linha(s: &mut AppState, var: &str) {
+    s.found_with_defaults("Companhia de teste");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let p = |s: &AppState, n: &str| place(s, n);
+    let (a, b) = match var {
+        "FDB_MAUA_MP2" => {
+            let ((mx, my), (fx, fy)) = (p(s, "Mauá"), p(s, "Fragoso"));
+            (station_near(s, mx, my + 2), station_near(s, fx - 2, fy + 3))
+        }
+        "FDB_DPII_MP2" => {
+            let ((cx, cy), (qx, qy)) = (p(s, "Corte"), p(s, "Queimados"));
+            (station_near(s, cx, cy - 4), station_near(s, qx, qy))
+        }
+        "FDB_RECIFE_MP2" => {
+            let ((px, py), (cx, cy)) = (p(s, "Cinco Pontas"), p(s, "Cabo"));
+            (station_near(s, px - 2, py + 8), station_near(s, cx - 4, cy))
+        }
+        "FDB_SPR_MP2" => {
+            let (jx, jy) = p(s, "Jundiaí");
+            (station_near(s, 81, 128), station_near(s, jx, jy))
+        }
+        "FDB_PAULISTA_MP2" => {
+            let ((jx, jy), (cx, cy)) = (p(s, "Jundiaí"), p(s, "Campinas"));
+            (
+                station_near(s, jx + 2, jy + 1),
+                station_near(s, cx - 1, cy + 1),
+            )
+        }
+        "FDB_LEOPOLDINA_MP2" => {
+            let (px, py) = p(s, "Porto Novo do Cunha");
+            (
+                station_near(s, px + 2, py - 1),
+                estacao_na_borda(s, "Volta Grande"),
+            )
+        }
+        "FDB_NOROESTE_MP2" => {
+            let (bx, by) = p(s, "Bauru");
+            (station_near(s, bx + 2, by + 1), estacao_na_borda(s, "Lins"))
+        }
+        "FDB_MADEIRA_MP2" => {
+            let (px, py) = p(s, "Porto Velho");
+            (
+                station_near(s, px + 2, py + 1),
+                estacao_na_borda(s, "Jaci-Paraná"),
+            )
+        }
+        _ => (station_near(s, 118, 140), estacao_na_borda(s, "Colatina")),
+    };
+    assert!(s.show_tool("track", Some(a), Some(b)));
+    s.apply_tool();
+}
+
+/// O save como o jogo o grava (`write_own_save`): estado, câmera e o trailer das regras.
+fn bytes_do_save(s: &AppState) -> Vec<u8> {
+    let mut b = s.save_with_camera().expect("save").to_bytes();
+    rt2_sim::ruleset::append_save_trailer(&mut b, game(s).world.ruleset());
+    b
+}
+
+/// Equivalência de estado entre duas partidas (ADR 0006): todas as partes do save, menos o bloco da
+/// câmera no cabeçalho (o jogo o regrava a partir da tela) e o número de série dos vagões
+/// (`car +0x2b`, `vehicle_serial`): no original e no motor ele só existe em memória, recomeça em 0
+/// ao carregar e nada na simulação o lê; e o bit de sombra dos tiles (`tile+6 & 0x20`), só de
+/// renderização. Devolve as partes que diferem.
+fn diferencas_de_estado(a: &AppState, b: &AppState) -> Vec<String> {
+    let (sa, sb) = (
+        game(a).world.save_ref().unwrap(),
+        game(b).world.save_ref().unwrap(),
+    );
+    let pool = |p: &rt2_formats::map::Pool, mascara: Option<usize>| -> Vec<(usize, Vec<u8>)> {
+        p.ordered()
+            .map(|r| {
+                let mut d = r.data.clone();
+                if let Some(o) = mascara {
+                    d[o] = 0;
+                    d[o + 1] = 0;
+                }
+                (r.slot, d)
+            })
+            .collect()
+    };
+    let mut dif = Vec::new();
+    if sa.state != sb.state {
+        dif.push("state".to_string());
+    }
+    if sa.trailer != sb.trailer {
+        dif.push("trailer".to_string());
+    }
+    if sa.game_time_minutes != sb.game_time_minutes {
+        dif.push("minutos".to_string());
+    }
+    if sa.game_seed != sb.game_seed {
+        dif.push("seed".to_string());
+    }
+    // O bit 0x20 do byte 6 do tile é a sombra uniforme da renderização (`flush_redraw`, só na área
+    // marcada para redesenho, que existe só em memória); a simulação não o lê.
+    let tiles = |m: &rt2_formats::map::Map| -> Vec<rt2_formats::map::Tile> {
+        m.tiles
+            .iter()
+            .map(|t| {
+                let mut t = *t;
+                t.flags6 &= !0x20;
+                t
+            })
+            .collect()
+    };
+    if tiles(&sa.map) != tiles(&sb.map) || sa.map.elevation != sb.map.elevation {
+        dif.push("mapa".to_string());
+    }
+    for (nome, x, y, m) in [
+        ("structures", &sa.structures, &sb.structures, None),
+        ("stations", &sa.stations, &sb.stations, None),
+        ("persons", &sa.persons, &sb.persons, None),
+        ("companies", &sa.companies, &sb.companies, None),
+        ("vagões", &sa.pool_70, &sb.pool_70, Some(0x2b)),
+        ("objects", &sa.objects, &sb.objects, None),
+        ("pool_78", &sa.pool_78, &sb.pool_78, None),
+        ("pool_58", &sa.pool_58, &sb.pool_58, None),
+        ("pool_7c", &sa.pool_7c, &sb.pool_7c, None),
+        ("pool_80", &sa.pool_80, &sb.pool_80, None),
+        ("track_pieces", &sa.track_pieces, &sb.track_pieces, None),
+        ("trains", &sa.trains, &sb.trains, None),
+        ("places", &sa.places, &sb.places, None),
+        ("territories", &sa.territories, &sb.territories, None),
+        ("pool_88", &sa.pool_88, &sb.pool_88, None),
+    ] {
+        if pool(x, m) != pool(y, m) {
+            dif.push(nome.to_string());
+        }
+    }
+    if sa.train_extras != sb.train_extras {
+        dif.push("train_extras".to_string());
+    }
+    if sa.rules != sb.rules {
+        dif.push("regras".to_string());
+    }
+    dif
+}
+
+/// Partida dobrada (finance.md 1): a soma das 8 contas da empresa (`+0x4766`, f64) é zero.
+fn soma_das_contas(s: &AppState, co: i32) -> f64 {
+    let save = game(s).world.save_ref().unwrap();
+    let r = bt::rec(&save.companies, co).expect("empresa");
+    (0..8).map(|i| r.f64(0x4766 + 8 * i)).sum()
+}
+
+/// Cargas: as de toda a vida (`+0x19e`) e a soma das entregues em cada território (`+0x480` do
+/// bloco do território, i16; scenarios.md 53).
+fn cargas_vida_e_por_territorio(s: &AppState, co: i32) -> (i32, i32) {
+    let save = game(s).world.save_ref().unwrap();
+    let r = bt::rec(&save.companies, co).expect("empresa");
+    // Ids de território a partir de 1 (slots do pool); o bloco do id `t` fica em `+0x479 + t*0x1ed`.
+    let por_territorio = save
+        .territories
+        .ordered()
+        .map(|t| i32::from(r.i16(0x480 + 0x1ed * t.slot)))
+        .sum();
+    (r.i32(COMPANY_LOADS), por_territorio)
+}
+
+/// Fechamento das etapas 05 a 08 (ADR 0006) nos 9 capítulos:
+/// - determinismo: duas partidas idênticas (mesmas ações, mesma seed do mapa) dão o mesmo save,
+///   byte a byte, depois de 3 anos com um trem;
+/// - salvar e carregar: o estado carregado é equivalente ao salvo (a igualdade binária do save
+///   regravado é registrada: difere só quando um bit de sombra de renderização é recalculado);
+/// - continuação: duas cargas do mesmo save, um ano depois, continuam equivalentes
+///   (`diferencas_de_estado`: tudo menos a câmera e o número de série dos vagões). A sessão
+///   original diverge da carregada porque o .GAM não grava o gerador aleatório (rng.md), como
+///   no jogo original; isso é só registrado;
+/// - contas: a partida dobrada fecha (soma das contas ≈ 0) nos dois momentos;
+/// - cargas: as de toda a vida batem com a soma por território.
+#[test]
+fn fdb_fechamento_salvar_carregar_determinismo_e_contas() {
+    let pasta = std::env::temp_dir().join(format!("fdb-fechamento-{}", std::process::id()));
+    std::fs::create_dir_all(&pasta).unwrap();
+    let mut rodados = 0;
+    for (var, nome) in CAPITULOS {
+        let partida = || -> Option<(AppState, i32)> {
+            let mut s = state_de(var, None)?;
+            primeira_linha(&mut s, var);
+            let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+            let (ano0, _) = s.date_ym();
+            operar_com_um_trem(&mut s, co, (ano0 + 3, 1));
+            Some((s, co))
+        };
+        let Some((mut s1, co)) = partida() else {
+            eprintln!("{nome}: {var} missing; skipping");
+            continue;
+        };
+        let (s2, _) = partida().expect("segunda partida");
+        let a1 = bytes_do_save(&s1);
+        assert_eq!(
+            a1,
+            bytes_do_save(&s2),
+            "{nome}: determinismo (mesmas ações, mesmo save)"
+        );
+
+        // Salvar e carregar.
+        let caminho = pasta.join(format!("{}.GAM", var.to_lowercase()));
+        std::fs::write(&caminho, &a1).unwrap();
+        let mut s3 = state_de(var, None).unwrap();
+        s3.start(&caminho).unwrap();
+        while s3.has_dialog() {
+            s3.close_dialog();
+        }
+        assert_eq!(s3.date_ym(), s1.date_ym(), "{nome}: a data volta igual");
+        let recarregado = bytes_do_save(&s3);
+        let binario_igual = recarregado == a1;
+        let dif_carga = diferencas_de_estado(&s1, &s3);
+
+        // Contas e cargas no momento do save.
+        let contas = soma_das_contas(&s1, co);
+        let (vida, por_terr) = cargas_vida_e_por_territorio(&s1, co);
+
+        // Continuação: um ano a mais na original (s1) e em duas cargas do mesmo arquivo (s3, s4).
+        // O formato .GAM não grava o estado do gerador aleatório do jogo (rng.md, `0x55d2c0`):
+        // a carregada segue outra sequência de sorteios que a sessão original, como no jogo
+        // original. O que tem de valer é que carregar o mesmo save dá sempre a mesma partida.
+        let mut s4 = state_de(var, None).unwrap();
+        s4.start(&caminho).unwrap();
+        while s4.has_dialog() {
+            s4.close_dialog();
+        }
+        for s in [&mut s1, &mut s3, &mut s4] {
+            for _ in 0..12 {
+                s.advance_days(28);
+                while s.has_dialog() {
+                    s.close_dialog();
+                }
+            }
+        }
+        let dif = diferencas_de_estado(&s3, &s4);
+        let dif_original = diferencas_de_estado(&s1, &s3);
+        let contas2 = soma_das_contas(&s3, co);
+        let (vida2, por_terr2) = cargas_vida_e_por_territorio(&s3, co);
+        eprintln!(
+            "{nome}: save {} bytes; binário igual ao carregar {binario_igual}; equivalente ao carregar {}; duas cargas \
+             equivalentes {}; diferente da sessão original em {} parte(s); contas {contas:.6} / \
+             {contas2:.6}; cargas {vida}={por_terr} / {vida2}={por_terr2}",
+            a1.len(),
+            dif_carga.is_empty(),
+            dif.is_empty(),
+            dif_original.len()
+        );
+        assert!(
+            dif_carga.is_empty(),
+            "{nome}: o estado carregado é equivalente ao salvo: {dif_carga:?}"
+        );
+        assert!(
+            dif.is_empty(),
+            "{nome}: duas cargas do mesmo save continuam equivalentes: {dif:?}"
+        );
+        assert!(
+            contas.abs() < 1e-3 && contas2.abs() < 1e-3,
+            "{nome}: partida dobrada"
+        );
+        assert_eq!(
+            (vida, vida2),
+            (por_terr, por_terr2),
+            "{nome}: cargas por território"
+        );
+        rodados += 1;
+    }
+    std::fs::remove_dir_all(&pasta).ok();
+    eprintln!("capítulos conferidos: {rodados}");
+}

@@ -1,6 +1,6 @@
 //! Ferrovias do Brasil (feature `brasil`): a campanha brasileira é o conjunto 2 da tela de
-//! campanha, com os capítulos de `FDB_CAMPANHA`; as medalhas vão para o mesmo arquivo de
-//! progresso das campanhas do jogo.
+//! campanha, com os capítulos de `FDB_CAMPANHA`; as medalhas vão para um arquivo de progresso
+//! próprio (`campaign::FILE_BRASIL`), ao lado do das campanhas do jogo.
 //!
 //! Precisa de `RT2_DIR` e de `FDB_MAUA_MP2` (mapa gerado, fora do Git); sem eles imprime
 //! "skipping" (encerrado cedo, ADR 0006 do projeto).
@@ -111,8 +111,19 @@ fn campanha_brasileira_lista_capitulos_inicia_e_guarda_medalha() {
         "capítulo 2 liberado"
     );
     assert_eq!(p.medal(0, 0), None, "não mexe nas campanhas do jogo");
-    let texto = std::fs::read_to_string(saves.join(campaign::FILE)).unwrap();
-    assert_eq!(Progress::parse(&texto), p, "o arquivo volta igual");
+    // A medalha brasileira fica no arquivo próprio; o comum não a contém (a versão sem a feature
+    // não a perde ao regravá-lo).
+    let texto = std::fs::read_to_string(saves.join(campaign::FILE_BRASIL)).unwrap();
+    assert_eq!(
+        Progress::parse(&texto),
+        p,
+        "o arquivo brasileiro volta igual"
+    );
+    let comum = std::fs::read_to_string(saves.join(campaign::FILE)).unwrap_or_default();
+    assert!(
+        !comum.contains("2 0 "),
+        "o arquivo comum não tem o conjunto 2: {comum:?}"
+    );
 
     std::fs::remove_dir_all(&camp).ok();
     std::fs::remove_dir_all(&saves).ok();

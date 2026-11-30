@@ -205,12 +205,15 @@ mod tests {
         assert!(aplicar_pasta(&mut d, Path::new("nao-existe-fdb")).is_err());
     }
 
-    /// O pacote do projeto (`FDB_MODS`, ex.: `conteudo/mods/brasil`) aplica sem erro; encerrado
-    /// cedo sem `RT2_DIR` ou sem `FDB_MODS`.
+    /// O pacote do projeto (`FDB_PACOTE_BRASIL` ou `FDB_MODS`, ex.: `conteudo/mods/brasil`) aplica sem
+    /// erro; encerrado cedo sem `RT2_DIR` ou sem a pasta.
     #[test]
     fn pacote_de_fdb_mods_aplica() {
-        let (Some(mut d), Some(pasta)) = (dados(), std::env::var_os("FDB_MODS")) else {
-            eprintln!("skipping: sem RT2_DIR ou FDB_MODS");
+        let (Some(mut d), Some(pasta)) = (
+            dados(),
+            std::env::var_os("FDB_PACOTE_BRASIL").or_else(|| std::env::var_os("FDB_MODS")),
+        ) else {
+            eprintln!("skipping: sem RT2_DIR ou FDB_PACOTE_BRASIL / FDB_MODS");
             return;
         };
         let r = aplicar_pasta(&mut d, Path::new(&pasta)).unwrap();

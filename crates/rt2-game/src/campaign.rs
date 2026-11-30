@@ -18,6 +18,12 @@ pub const FILE: &str = "campaign-medals.txt";
 /// `brasil`, set 2).
 pub const SETS: usize = if cfg!(feature = "brasil") { 3 } else { 2 };
 
+/// Ferrovias do Brasil: as medalhas da campanha brasileira (conjunto 2) ficam num arquivo próprio, que
+/// a versão sem a feature nunca lê nem regrava (no arquivo comum, ela descartaria o conjunto 2 na
+/// próxima gravação; ADR 0010 do projeto).
+#[cfg(feature = "brasil")]
+pub const FILE_BRASIL: &str = "campaign-medals-fdb.txt";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
     medals: BTreeMap<(usize, usize), u8>,
@@ -40,9 +46,16 @@ impl Progress {
         p
     }
 
+    #[cfg_attr(feature = "brasil", allow(dead_code))]
     pub fn render(&self) -> String {
+        self.render_sets(|_| true)
+    }
+
+    /// The lines of the sets `keep` accepts.
+    fn render_sets(&self, keep: impl Fn(usize) -> bool) -> String {
         self.medals
             .iter()
+            .filter(|((s, _), _)| keep(*s))
             .map(|((s, i), r)| format!("{s} {i} {r}\n"))
             .collect()
     }
@@ -86,12 +99,26 @@ impl Progress {
     }
 
     pub fn load(dir: &Path) -> Progress {
-        std::fs::read_to_string(dir.join(FILE))
-            .map_or_else(|_| Progress::default(), |t| Progress::parse(&t))
+        #[allow(unused_mut)]
+        let mut p = std::fs::read_to_string(dir.join(FILE))
+            .map_or_else(|_| Progress::default(), |t| Progress::parse(&t));
+        #[cfg(feature = "brasil")]
+        if let Ok(t) = std::fs::read_to_string(dir.join(FILE_BRASIL)) {
+            for ((s, i), r) in Progress::parse(&t).medals {
+                p.record(s, i, r);
+            }
+        }
+        p
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
+        #[cfg(feature = "brasil")]
+        {
+            std::fs::write(dir.join(FILE), self.render_sets(|s| s < 2))?;
+            std::fs::write(dir.join(FILE_BRASIL), self.render_sets(|s| s >= 2))
+        }
+        #[cfg(not(feature = "brasil"))]
         std::fs::write(dir.join(FILE), self.render())
     }
 }
@@ -124,5 +151,42 @@ mod tests {
         let p = Progress::parse("x y z\n0 99 3\n0 1 7\n0 1 2\n");
         assert_eq!(p.medal(0, 1), Some(SILVER));
         assert_eq!(p.counts(0), (0, 1, 0));
+    }
+}
+
+#[cfg(all(test, feature = "brasil"))]
+mod fdb_tests {
+    use super::*;
+
+    /// Ferrovias do Brasil: o conjunto 2 vai para `FILE_BRASIL` e os conjuntos do jogo ficam sozinhos
+    /// no arquivo comum (a versão sem a feature não perde nada ao regravá-lo); uma linha do
+    /// conjunto 2 deixada no arquivo comum por uma versão anterior é lida e migrada.
+    #[test]
+    fn medalhas_brasileiras_em_arquivo_proprio() {
+        let dir = std::env::temp_dir().join(format!("fdb-medalhas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Arquivo antigo, com uma medalha brasileira misturada.
+        std::fs::write(dir.join(FILE), "0 3 3\n2 0 2\n").unwrap();
+        let mut p = Progress::load(&dir);
+        assert_eq!(
+            p.medal(2, 0),
+            Some(SILVER),
+            "a linha antiga do conjunto 2 é lida"
+        );
+        p.record(2, 1, GOLD);
+        p.save(&dir).unwrap();
+        let comum = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        let brasil = std::fs::read_to_string(dir.join(FILE_BRASIL)).unwrap();
+        assert_eq!(
+            comum, "0 3 3\n",
+            "o arquivo comum só tem os conjuntos do jogo"
+        );
+        assert_eq!(
+            brasil, "2 0 2\n2 1 3\n",
+            "o conjunto 2 fica no arquivo próprio"
+        );
+        assert_eq!(Progress::load(&dir), p, "ida e volta");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
