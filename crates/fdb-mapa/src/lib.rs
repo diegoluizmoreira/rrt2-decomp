@@ -48,13 +48,23 @@ pub struct Porto {
     pub quantidade: i32,
 }
 
-/// Prédio posicionado pelo editor (forma 24..121) perto de uma coordenada.
+/// Prédio posicionado pelo editor (forma 24..121) perto de uma coordenada (`lat`/`lon`) ou de
+/// um lugar da receita (`perto_de`, deslocado `dx`/`dy` tiles) — o segundo modo serve para pôr
+/// produtores no raio de captação de uma estação (2 tiles na pequena, `terrain-track.md` 3.3).
 #[derive(Debug, Deserialize)]
 pub struct Industria {
     pub nome: String,
     pub forma: i32,
-    pub lat: f64,
-    pub lon: f64,
+    #[serde(default)]
+    pub lat: Option<f64>,
+    #[serde(default)]
+    pub lon: Option<f64>,
+    #[serde(default)]
+    pub perto_de: Option<String>,
+    #[serde(default)]
+    pub dx: i32,
+    #[serde(default)]
+    pub dy: i32,
 }
 
 /// Regra do motor em forma de receita. `condicao` aceita `{Nome do lugar}` (vira o id da cidade).
@@ -535,5 +545,31 @@ lon = -43.5
         assert_eq!(r.lugares[0].nome, "Magé");
         assert!(Receita::ler(&base.replace("largura = 99", "largura = 98")).is_err());
         assert!(Receita::ler(&base.replace("norte = -22.0", "norte = -24.0")).is_err());
+
+        // Indústria por coordenada ou perto de um lugar (deslocamento em tiles, padrão 0).
+        let com_industrias = format!(
+            "{base}{}",
+            r#"
+[cenario]
+descricao = "x"
+locomotivas = [4]
+[[cenario.industria]]
+nome = "Engenho"
+forma = 79
+perto_de = "Magé"
+dx = -1
+dy = 2
+[[cenario.industria]]
+nome = "Porto"
+forma = 84
+lat = -22.5
+lon = -43.5
+"#
+        );
+        let r = Receita::ler(&com_industrias).unwrap();
+        let ind = &r.cenario.as_ref().unwrap().industrias;
+        assert_eq!(ind[0].perto_de.as_deref(), Some("Magé"));
+        assert_eq!((ind[0].dx, ind[0].dy), (-1, 2));
+        assert_eq!((ind[1].lat, ind[1].dx), (Some(-22.5), 0));
     }
 }

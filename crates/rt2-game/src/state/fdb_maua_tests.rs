@@ -12,6 +12,7 @@ use rt2_render::GameAssets;
 
 use super::*;
 use crate::buildtools as bt;
+use rt2_sim::build::cmd::BuildCmd;
 
 /// `[0x573d70]`: 0 em jogo, 1/2/3 vitória bronze/prata/ouro, 4 derrota (scenarios.md §5).
 const GAME_OVER: u32 = 0x0057_3d70;
@@ -186,6 +187,30 @@ fn company_loads(s: &AppState) -> i32 {
         .i32(COMPANY_LOADS)
 }
 
+/// Prédios no raio, oferta anual (`+0xb9`) e demanda (`+0x195`) de cada estação, por id de carga
+/// (44 cargas: `+0x169` vem logo depois da tabela de oferta)
+/// (`station_recompute_supply_demand`, cargo.md 8).
+fn oferta_das_estacoes(s: &AppState) -> Vec<String> {
+    let save = game(s).world.save_ref().unwrap();
+    save.stations
+        .ordered()
+        .map(|r| {
+            let st = bt::Rec(&r.data);
+            let oferta: Vec<String> = (0..44)
+                .filter(|&c| st.f32(0xb9 + 4 * c) != 0.0)
+                .map(|c| format!("{c}:{:.1}", st.f32(0xb9 + 4 * c)))
+                .collect();
+            let demanda: Vec<usize> = (0..44).filter(|&c| st.u8(0x195 + c) != 0).collect();
+            format!(
+                "estação ({},{}): {} prédios no raio; oferta {oferta:?}; demanda {demanda:?}",
+                st.i32(0xa),
+                st.i32(0xe),
+                st.i32(0x41)
+            )
+        })
+        .collect()
+}
+
 /// Medição de balanceamento: linha Mauá–Fragoso com a locomotiva liberada rodando até o fim.
 /// Imprime capital, custos, cargas e caixa por ano; exige que o trem possa ser comprado.
 #[test]
@@ -205,11 +230,40 @@ fn com_trem_a_linha_opera_e_o_cenario_termina_com_medalha() {
     let (fx, fy) = place(&s, "Fragoso");
     // Estação junto ao porto (2 tiles ao sul da vila de Mauá, onde fdb-mapa põe o porto).
     let a = station_near(&mut s, mx, my + 2);
-    let b = station_near(&mut s, fx, fy);
+    // Estação de Fragoso no fundo do vale ao sul da vila: a âncora fica 2 tiles a noroeste do
+    // clique, e clicando na própria vila ela cai na encosta da serra (o trilho sobe ~40 u).
+    let b = station_near(&mut s, fx - 2, fy + 3);
     let apos_estacoes = caixa(&s);
     assert!(s.show_tool("track", Some(a), Some(b)));
     let plano = game(&s).build.plan.clone().expect("plano");
     assert!(plano.error.is_none(), "{:?}", plano.error);
+    {
+        // Perfil do traçado: altura média dos 4 cantos de cada tile (unidades do motor) e os
+        // passos com |Δh| ≥ 3 entre tiles vizinhos do caminho.
+        let m = &game(&s).world.save_ref().unwrap().map;
+        let w = m.width + 1;
+        let h = |x: i32, y: i32| {
+            let (x, y) = (x as usize, y as usize);
+            let e = |xx: usize, yy: usize| f64::from(m.elevation[yy * w + xx]);
+            (e(x, y) + e(x + 1, y) + e(x, y + 1) + e(x + 1, y + 1)) / 4.0
+        };
+        let perfil: Vec<((i32, i32), f64)> = plano
+            .tiles
+            .iter()
+            .map(|&(x, y)| ((x, y), h(x, y)))
+            .collect();
+        let ingremes: Vec<String> = perfil
+            .windows(2)
+            .filter(|p| (p[1].1 - p[0].1).abs() >= 3.0)
+            .map(|p| format!("{:?}->{:?} {:+.1}", p[0].0, p[1].0, p[1].1 - p[0].1))
+            .collect();
+        eprintln!(
+            "traçado: {} tiles, altura {:.0}..{:.0} u; passos íngremes: {ingremes:?}",
+            perfil.len(),
+            perfil.iter().map(|p| p.1).fold(f64::MAX, f64::min),
+            perfil.iter().map(|p| p.1).fold(f64::MIN, f64::max)
+        );
+    }
     s.apply_tool();
     let apos_trilho = caixa(&s);
     eprintln!(
@@ -229,6 +283,36 @@ fn com_trem_a_linha_opera_e_o_cenario_termina_com_medalha() {
         s.close_dialog();
     }
     eprintln!("trem comprado; caixa {:.0}", caixa(&s));
+    // Torres de água (linha 11, bit 0x800) e de areia (linha 10, bit 0x400) nas duas estações,
+    // só se o diálogo de compra as oferece na data: o trem do jogador só reabastece em estação
+    // com torre, e sem água ou areia a locomotiva a vapor se arrasta (`motion.rs`, `+0xd7`,
+    // `+0xcf`). `FDB_MAUA_TORRE=0` desliga, para medir o efeito.
+    if std::env::var_os("FDB_MAUA_TORRE").is_none_or(|v| v != "0") {
+        let (ano, mes) = s.date_ym();
+        for estacao in [1, 2] {
+            let mask = {
+                s.with_game(|save, data, _| bt::improvements(data, save, estacao, ano, mes))
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|i| matches!(i.row, 10 | 11) && i.available && !i.owned)
+                    .fold(0u32, |m, i| m | (1 << i.row))
+            };
+            let antes = caixa(&s);
+            if mask != 0 {
+                let r = s.issue(BuildCmd::Improve {
+                    station: estacao,
+                    mask,
+                });
+                assert!(r.is_ok(), "compra de melhorias: {r:?}");
+            }
+            let servicos = bt::rec(&game(&s).world.save_ref().unwrap().stations, estacao)
+                .map_or(0, |st| st.u32(0x49));
+            eprintln!(
+                "estação {estacao}: torres compradas {mask:#x}; custo {:.0}; serviços {servicos:#x}",
+                antes - caixa(&s)
+            );
+        }
+    }
     if std::env::var_os("FDB_MAUA_TRENS").is_some_and(|v| v == "2") {
         s.open_train_buy();
         assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
@@ -253,14 +337,18 @@ fn com_trem_a_linha_opera_e_o_cenario_termina_com_medalha() {
         (
             st,
             format!(
-                "vel {:.1} parado {} trilhos {} cel_mes {} quebrado {} acid {} agua {:.0}",
+                "vel {:.1} parado {} trilhos {} cel_mes {} quebrado {} acid {} agua {:.0} areia {:.0} parada_atual {} permanencia_min {} chegada {}",
                 f64::from(t.i32(0x69)) / 65536.0,
                 t.u8(0x99),
                 t.u8(0x9c),
                 t.i32(0xe1),
                 t.u8(0xed),
                 t.u8(0xf2),
-                t.f32(0xd7)
+                t.f32(0xd7),
+                t.f32(0xcf),
+                t.u8(0x9e),
+                t.i32(0x71).wrapping_sub(t.i32(0x6d)),
+                t.i32(0x6d)
             ),
             t.u8(0x3b),
         )
@@ -283,8 +371,69 @@ fn com_trem_a_linha_opera_e_o_cenario_termina_com_medalha() {
     while s.date_ym() < (1857, 1) && st_u8(&s, GAME_OVER) == 0 {
         s.advance_days(28);
         let (y, m) = s.date_ym();
-        if y == 1852 && m <= 6 {
-            eprintln!("  {y}-{m}: cargas {} {}", company_loads(&s), posicao(&s).1);
+        // Depois do primeiro mês (oferta das estações já calculada), o jogador aperta "Sugerir"
+        // em cada parada do painel do trem; `FDB_MAUA_VAGOES` limita o número de vagões
+        // (padrão 4) e `FDB_MAUA_SUGERIR=0` mantém os vagões da compra.
+        if (y, m) == (1852, 2) && std::env::var_os("FDB_MAUA_SUGERIR").is_none_or(|v| v != "0") {
+            let n: usize = std::env::var("FDB_MAUA_VAGOES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(4);
+            for parada in 0..2 {
+                let auto = s
+                    .with_info(|i| i.auto_consist_for_stop(trem, parada))
+                    .unwrap_or_default();
+                let mut c = [0xffu8; 6];
+                for (slot, v) in c.iter_mut().zip(auto.iter().take(n)) {
+                    *slot = *v;
+                }
+                if !auto.is_empty() {
+                    let _ = s.issue(BuildCmd::StopCargo {
+                        train: trem,
+                        stop: parada as i32,
+                        cargo: c,
+                    });
+                }
+            }
+            eprintln!("vagões sugeridos: {:?}", posicao(&s).0);
+        }
+        if y == 1852 && m <= 6 || y == 1853 {
+            eprintln!(
+                "  {y}-{m}: cargas {} {} {:?}",
+                company_loads(&s),
+                posicao(&s).1,
+                posicao(&s).2
+            );
+            {
+                // Rota corrente do trem (`+0x59` passos; tiles em `route_raw`) e o passo do
+                // vagão da frente (`carro +0x11`).
+                let save = game(&s).world.save_ref().unwrap();
+                let t = bt::rec(&save.trains, trem).unwrap();
+                let n = t.i32(0x59).max(0) as usize;
+                let cab = bt::rec(&save.pool_70, t.i32(0)).map_or(-1, |c| i32::from(c.i16(0x11)));
+                let r = save
+                    .train_extras
+                    .iter()
+                    .find(|e| e.slot == trem as usize)
+                    .map(|e| e.route_raw.clone())
+                    .unwrap_or_default();
+                let tile = |i: usize| {
+                    let x = u16::from_le_bytes([r[2 * i], r[2 * i + 1]]);
+                    let y = u16::from_le_bytes([r[2 * n + 2 * i], r[2 * n + 2 * i + 1]]);
+                    (x, y)
+                };
+                let ponta = if n > 0 && r.len() >= 4 * n {
+                    format!("{:?}..{:?}", tile(0), tile(n - 1))
+                } else {
+                    String::new()
+                };
+                let aqui = if cab >= 0 && (cab as usize) < n && r.len() >= 4 * n {
+                    format!("{:?}", tile(cab as usize))
+                } else {
+                    String::new()
+                };
+                eprintln!("      rota {n} passos {ponta}; frente no passo {cab} {aqui}");
+            }
         }
         if y != ano {
             eprintln!(
@@ -293,6 +442,13 @@ fn com_trem_a_linha_opera_e_o_cenario_termina_com_medalha() {
                 caixa(&s),
                 company_var1(&s)
             );
+            if ano == 1852 {
+                for l in oferta_das_estacoes(&s) {
+                    eprintln!("  {l}");
+                }
+            }
+            let espera = crate::overview::station_statuses(game(&s).world.save_ref().unwrap(), 44);
+            eprintln!("  em espera (x, y, lotes): {espera:?}");
             ano = y;
         }
     }

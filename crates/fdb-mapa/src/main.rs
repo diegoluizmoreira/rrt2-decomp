@@ -199,6 +199,7 @@ fn main() -> anyhow::Result<()> {
 
     // 6. Lugares (na terra mais próxima, se o ponto cair na água).
     let mut ids_lugar: Vec<(String, u16)> = Vec::new();
+    let mut tiles_lugar: Vec<(String, (i32, i32))> = Vec::new();
     for l in &r.lugares {
         let kind = match l.tipo.as_str() {
             "cidade" => PlaceKind::City,
@@ -223,6 +224,7 @@ fn main() -> anyhow::Result<()> {
             .editor_place_add(x, y, kind, &l.nome)
             .map_err(|e| anyhow::anyhow!("{}: {e:?}", l.nome))?;
         ids_lugar.push((l.nome.clone(), id));
+        tiles_lugar.push((l.nome.clone(), (x, y)));
         if let (Some(t), Some(mut p)) = (l.tamanho, w.editor_place(id)) {
             p.size = t.min(4);
             w.editor_place_set(&p)
@@ -241,13 +243,27 @@ fn main() -> anyhow::Result<()> {
         );
     }
 
-    // 6b. Indústrias do cenário (na primeira posição livre perto da coordenada).
+    // 6b. Indústrias do cenário (na primeira posição livre perto da coordenada ou do lugar).
     if let Some(c) = &r.cenario {
         for ind in &c.industrias {
-            let (x0, y0) = m
-                .tile(ind.lat, ind.lon)
-                .with_context(|| format!("{} fora do recorte", ind.nome))?;
-            let pos = (0..=8).find_map(|rr: i32| {
+            let (x0, y0, busca) = match (&ind.perto_de, ind.lat, ind.lon) {
+                (Some(nome), _, _) => {
+                    let (_, (px, py)) = tiles_lugar
+                        .iter()
+                        .find(|(n, _)| n == nome)
+                        .with_context(|| format!("{}: lugar {nome:?} não existe", ind.nome))?;
+                    // Perto de um lugar a busca é curta: o prédio precisa ficar no raio da estação.
+                    (px + ind.dx, py + ind.dy, 2)
+                }
+                (None, Some(lat), Some(lon)) => {
+                    let (x, y) = m
+                        .tile(lat, lon)
+                        .with_context(|| format!("{} fora do recorte", ind.nome))?;
+                    (x, y, 8)
+                }
+                _ => bail!("{}: indique lat/lon ou perto_de", ind.nome),
+            };
+            let pos = (0..=busca).find_map(|rr: i32| {
                 (-rr..=rr)
                     .flat_map(|dy| (-rr..=rr).map(move |dx| (x0 + dx, y0 + dy)))
                     .find(|&(x, y)| w.editor_can_build(x, y, ind.forma))
@@ -257,8 +273,14 @@ fn main() -> anyhow::Result<()> {
                     let b = w
                         .editor_build(x, y, ind.forma, 0)
                         .map_err(|e| anyhow::anyhow!("{}: {e:?}", ind.nome))?;
+                    let rel = ind
+                        .perto_de
+                        .as_ref()
+                        .and_then(|n| tiles_lugar.iter().find(|(t, _)| t == n))
+                        .map(|(n, (px, py))| format!("  ({:+},{:+}) de {n}", x - px, y - py))
+                        .unwrap_or_default();
                     println!(
-                        "indústria {:<24} forma {:>3} tile ({x:>3},{y:>3}) id {b}",
+                        "indústria {:<24} forma {:>3} tile ({x:>3},{y:>3}) id {b}{rel}",
                         ind.nome, ind.forma
                     );
                 }
