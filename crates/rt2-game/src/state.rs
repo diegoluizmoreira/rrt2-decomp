@@ -1486,6 +1486,18 @@ impl AppState {
                 });
             }
             "campaign" => self.open_page(Page::NewCampaign),
+            // `campaign-N`: a página de campanha com o conjunto N escolhido (capturas da campanha
+            // brasileira, conjunto 2).
+            #[cfg(feature = "brasil")]
+            p if p
+                .strip_prefix("campaign-")
+                .and_then(|n| n.parse::<u32>().ok())
+                .is_some() =>
+            {
+                let n: u32 = p["campaign-".len()..].parse().unwrap_or(0);
+                self.open_page(Page::NewCampaign);
+                self.menu_activated(menus::A_CAMP_SET + n);
+            }
             "load" => self.open_page(Page::LoadGame),
             "scores" => self.open_page(Page::Scores),
             "credits" => self.open_page(Page::Credits),

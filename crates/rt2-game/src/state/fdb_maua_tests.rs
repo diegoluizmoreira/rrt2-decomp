@@ -1145,8 +1145,8 @@ fn spr_santos_jundiai_com_trem_termina_com_medalha() {
     assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
 }
 
-/// Capítulo 4, ouro com a estratégia em etapas: a mesma linha Santos–Jundiaí no início e, em
-/// janeiro de 1861, uma debênture e um segundo trem. O ouro pede a linha até 02/1867 e 16 cargas
+/// Capítulo 4, ouro: a linha Santos–Jundiaí e uma estação intermediária em São Paulo no início e,
+/// em janeiro de 1861, uma debênture e um segundo trem. O ouro pede a linha até 02/1867 e 16 cargas
 /// até 12/1868 (D-061, D-067, D-054).
 #[test]
 fn spr_com_dois_trens_termina_com_ouro() {
@@ -1165,6 +1165,17 @@ fn spr_com_dois_trens_termina_com_ouro() {
     let jundiai = station_near(&mut s, jx, jy);
     assert!(s.show_tool("track", Some(santos), Some(jundiai)));
     s.apply_tool();
+    // Estação intermediária em São Paulo (passageiros e correio da cidade), ligada a Jundiaí; o
+    // segundo trem atende Santos–São Paulo.
+    let (px, py) = place(&s, "São Paulo");
+    let sao_paulo = station_near(&mut s, px - 2, py + 2);
+    assert!(s.show_tool("track", Some(sao_paulo), Some(jundiai)));
+    let plano = game(&s).build.plan.clone().expect("plano");
+    assert!(plano.error.is_none(), "São Paulo: {:?}", plano.error);
+    s.apply_tool();
+    for e in oferta_das_estacoes(&s) {
+        eprintln!("{e}");
+    }
     let mut segundo = false;
     let (cargas, fim) = operar_com_um_trem_e(&mut s, co, (1869, 1), |s| {
         if !segundo && s.date_ym() >= (1861, 1) {

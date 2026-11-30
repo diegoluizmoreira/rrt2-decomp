@@ -232,6 +232,18 @@ pub(super) fn campaign_entries(install: &std::path::Path, set: usize) -> Vec<Ent
 /// LNG ids of a campaign scenario's name and its three bonuses (`2765 + 4 i` for the Classic
 /// Campaign, `3100 + 4 i` for The Second Century; `default2.lng`). Other sets (the Brazilian
 /// one) have none: their names come from the map files.
+/// Texto do quadro "bônus inicial" quando a campanha não tem bônus no LNG: a campanha brasileira
+/// (conjunto 2, feature `brasil`) não tem bônus; nas outras o motor ainda não os decodificou.
+fn campaign_no_bonus_text(t: &crate::text::Texts, set: usize) -> String {
+    #[cfg(feature = "brasil")]
+    if set >= SET_BRASIL {
+        return "Esta campanha não tem bônus inicial: todos começam nas mesmas condições."
+            .to_owned();
+    }
+    let _ = set;
+    t.a("TODO: the bonuses of this campaign are not decoded.")
+}
+
 pub(super) fn campaign_text_ids(set: usize, index: usize) -> Option<(u32, [u32; 3])> {
     (index < 18 && set < 2).then(|| {
         let base = if set == 1 { 3100 } else { 2765 };
@@ -1745,7 +1757,7 @@ impl AppState {
             ui.add(
                 p,
                 Kind::Label {
-                    text: t.a("TODO: the bonuses of this campaign are not decoded."),
+                    text: campaign_no_bonus_text(t, camp.set),
                     font: mfont(1, z * 0.62),
                     color: MUTED,
                     align: Align::Left,
@@ -2023,7 +2035,7 @@ impl AppState {
             ui.add(
                 root,
                 Kind::Label {
-                    text: t.a("TODO: the bonuses of this campaign are not decoded."),
+                    text: campaign_no_bonus_text(t, camp.set),
                     font: mfont(1, s * 0.54),
                     color: dark_ink,
                     align: Align::Left,
