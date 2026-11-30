@@ -7,7 +7,7 @@ Este clone é o fork `diegoluizmoreira/rrt2-decomp` usado pelo projeto **Ferrovi
 - Build: `cargo build --release -p rt2-game` (o workspace inteiro falha: `rt2-oracle` exige libunicorn).
 - Testes: `cargo nextest run --workspace --exclude rt2-oracle --no-fail-fast --success-output immediate` e contar os encerrados cedo com `ferramentas/contar-encerrados-cedo.awk` do projeto (ADR 0006). Teste que imprimiu "skipping" **não** conta como aprovado.
 - Sem `nice`, `mold`, Wine, gdb nem Python: ignore `scripts/verify-head.sh`, `scripts/fidelity.py` e os agentes `re-*`/`bulk-labeler` (exigem o MCP `rea` e Linux).
-- Arquivos grandes de trabalho (capturas, saves gerados) ficam fora do repositório (`%LOCALAPPDATA%\rrt2-trabalho\` ou a pasta temporária da sessão): eles contêm gráficos do jogo original.
+- Arquivos grandes de trabalho (capturas, saves gerados) ficam fora do repositório (`%USERPROFILE%\rrt2-trabalho\` ou a pasta temporária da sessão): eles contêm gráficos do jogo original.
 
 ## Branches
 - `upstream-sync`: só merges do `upstream` (`pedryvo/rrt2-decomp`); nunca commitar trabalho próprio nela.
