@@ -1591,3 +1591,119 @@ fn noroeste_em_etapas_ate_aracatuba_termina_com_ouro() {
     assert!(estendido, "a extensão foi construída");
     assert_eq!(fim, 3, "terminou com ouro");
 }
+
+/// Capítulo 8 ("A ferrovia do Madeira", `FDB_MADEIRA_MP2`): estação em Porto Velho junto aos
+/// armazéns da borracha e em Jaci-Paraná junto ao seringal; trilho e um trem até o fim de 1912
+/// (D-104, D-109).
+#[test]
+fn madeira_porto_velho_jaci_com_trem_termina_com_medalha() {
+    let Some(mut s) = state_de("FDB_MADEIRA_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_MADEIRA_MP2 missing; skipping");
+        return;
+    };
+    assert_eq!(s.date_ym().0, 1907, "o capítulo começa em 1907");
+    s.found_with_defaults("Madeira-Mamoré");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let capital = caixa(&s);
+    let (px, py) = place(&s, "Porto Velho");
+    let porto_velho = station_near(&mut s, px + 2, py + 1);
+    let jaci = estacao_na_borda(&mut s, "Jaci-Paraná");
+    let apos_estacoes = caixa(&s);
+    assert!(s.show_tool("track", Some(porto_velho), Some(jaci)));
+    let plano = game(&s).build.plan.clone().expect("plano");
+    assert!(plano.error.is_none(), "{:?}", plano.error);
+    s.apply_tool();
+    eprintln!(
+        "capital {capital:.0}; estações {:.0}; trilho {:.0}; sobra {:.0}",
+        capital - apos_estacoes,
+        apos_estacoes - caixa(&s),
+        caixa(&s)
+    );
+    for e in oferta_das_estacoes(&s) {
+        eprintln!("{e}");
+    }
+    let (cargas, fim) = operar_com_um_trem(&mut s, co, (1913, 1));
+    eprintln!(
+        "fim em {:?}: estado {fim}; cargas {cargas}; var1 {}",
+        s.date_ym(),
+        company_var1(&s)
+    );
+    assert_eq!(company_var1(&s), 1, "a regra do prazo disparou");
+    assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
+}
+
+/// Capítulo 8, ouro: Porto Velho–Jaci-Paraná no início, segundo trem em 1908 e, em 1909, a
+/// extensão até Abunã e, em 1911, por Vila Murtinho até Guajará-Mirim (com debêntures e torres)
+/// (D-104, D-109).
+#[test]
+fn madeira_em_etapas_ate_guajara_termina_com_ouro() {
+    let Some(mut s) = state_de("FDB_MADEIRA_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_MADEIRA_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("Madeira-Mamoré");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let (px, py) = place(&s, "Porto Velho");
+    let porto_velho = station_near(&mut s, px + 2, py + 1);
+    let jaci = estacao_na_borda(&mut s, "Jaci-Paraná");
+    assert!(s.show_tool("track", Some(porto_velho), Some(jaci)));
+    s.apply_tool();
+    let ligar = |s: &mut AppState, de: (i32, i32), nome: &str| -> (i32, i32) {
+        let e = estacao_na_borda(s, nome);
+        let antes = caixa(s);
+        assert!(s.show_tool("track", Some(de), Some(e)));
+        let plano = game(s).build.plan.clone().expect("plano");
+        assert!(plano.error.is_none(), "{nome}: {:?}", plano.error);
+        s.apply_tool();
+        torres(s, e);
+        eprintln!(
+            "trilho até {nome}: {:.0}; caixa {:.0}",
+            antes - caixa(s),
+            caixa(s)
+        );
+        e
+    };
+    let mut segundo = false;
+    let mut abuna = None;
+    let mut estendido = false;
+    let (cargas, fim) = operar_com_um_trem_e(&mut s, co, (1913, 1), |s| {
+        if !segundo && s.date_ym() >= (1908, 1) {
+            s.open_train_buy();
+            assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            segundo = true;
+        }
+        let debentures = |s: &mut AppState, n: usize| {
+            for _ in 0..n {
+                s.fin_act(super::dialogs::fin::FinAct::Bond, co);
+                let _ = s.fin_activated(super::dialogs::fin::A_FIN_OK);
+                while s.has_dialog() {
+                    s.close_dialog();
+                }
+            }
+        };
+        if abuna.is_none() && s.date_ym() >= (1909, 1) {
+            debentures(s, 1);
+            abuna = Some(ligar(s, jaci, "Abunã"));
+        }
+        if !estendido && s.date_ym() >= (1911, 1) {
+            debentures(s, 2);
+            let murtinho = ligar(s, abuna.unwrap(), "Vila Murtinho");
+            ligar(s, murtinho, "Guajará-Mirim");
+            estendido = true;
+        }
+    });
+    eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
+    assert!(estendido, "a extensão foi construída");
+    assert_eq!(fim, 3, "terminou com ouro");
+}
