@@ -18,6 +18,89 @@ pub struct Receita {
     pub lugares: Vec<Lugar>,
     #[serde(default, rename = "territorio")]
     pub territorios: Vec<Territorio>,
+    /// Regras, locomotivas, portos e indústrias do cenário (opcional: sem isto, só o mapa).
+    pub cenario: Option<Cenario>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Cenario {
+    /// Descrição curta (lista de cenários; até 300 bytes Latin-1).
+    pub descricao: String,
+    /// Índices das locomotivas liberadas (todas as outras ficam bloqueadas).
+    pub locomotivas: Vec<usize>,
+    #[serde(default, rename = "porto")]
+    pub portos: Vec<Porto>,
+    #[serde(default, rename = "industria")]
+    pub industrias: Vec<Industria>,
+    #[serde(default, rename = "regra")]
+    pub regras: Vec<RegraReceita>,
+}
+
+/// Linha `k` (0..3) da tabela de portos do cenário.
+#[derive(Debug, Deserialize)]
+pub struct Porto {
+    pub linha: usize,
+    pub anual: bool,
+    pub fornece: Option<u8>,
+    pub demanda: Option<u8>,
+    pub quantidade: i32,
+}
+
+/// Prédio posicionado pelo editor (forma 24..121) perto de uma coordenada.
+#[derive(Debug, Deserialize)]
+pub struct Industria {
+    pub nome: String,
+    pub forma: i32,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// Regra do motor em forma de receita. `condicao` aceita `{Nome do lugar}` (vira o id da cidade).
+#[derive(Debug, Deserialize)]
+pub struct RegraReceita {
+    pub titulo: String,
+    #[serde(default)]
+    pub condicao: String,
+    /// 0 início do ano, 1 fim do ano, 2 início do mês, 3 fim do mês, 4 trilho, 5 empresa
+    /// criada, 6 briefing, 7 status do briefing (`docs/spec/scenarios.md` §2.2).
+    pub gatilho: u8,
+    #[serde(default = "verdadeiro")]
+    pub uma_vez: bool,
+    /// Testar contra cada empresa humana.
+    #[serde(default)]
+    pub por_empresa: bool,
+    /// Restringe ao território com este nome (testa por território).
+    pub territorio: Option<String>,
+    /// Pares `[efeito, valor]` (1..3 vitória bronze/prata/ouro, 4 derrota, 249 Set
+    /// CompanyVariable1...; tabela em `docs/spec/scenarios.md` §4.1).
+    #[serde(default)]
+    pub efeitos: Vec<[i32; 2]>,
+    #[serde(default)]
+    pub mensagem: String,
+    #[serde(default)]
+    pub jornal: bool,
+}
+
+fn verdadeiro() -> bool {
+    true
+}
+
+/// Troca `{Nome}` pelo número dado por `id`; erro se algum nome não existir.
+pub fn resolver_condicao(cond: &str, id: impl Fn(&str) -> Option<u16>) -> anyhow::Result<String> {
+    let mut out = String::new();
+    let mut resto = cond;
+    while let Some(i) = resto.find('{') {
+        out.push_str(&resto[..i]);
+        let fim = resto[i..]
+            .find('}')
+            .ok_or_else(|| anyhow::anyhow!("'{{' sem '}}' em {cond:?}"))?;
+        let nome = &resto[i + 1..i + fim];
+        let n = id(nome).ok_or_else(|| anyhow::anyhow!("lugar {nome:?} não existe"))?;
+        out.push_str(&n.to_string());
+        resto = &resto[i + fim + 1..];
+    }
+    out.push_str(resto);
+    Ok(out)
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +142,8 @@ pub struct Lugar {
     pub lon: f64,
     #[serde(default)]
     pub nota: String,
+    /// Classe de tamanho 0..4 (aldeia .. megalópole) para cidades.
+    pub tamanho: Option<u8>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -324,6 +409,33 @@ mod tests {
         assert_eq!(alt[0], -2); // p = 0 -> mar
         assert_eq!(alt[w + 1], 2); // p = 2
         assert_eq!(alt[2 * w + 3], 508); // p = 255
+    }
+
+    #[test]
+    fn condicao_troca_nomes_por_ids() {
+        let id = |n: &str| match n {
+            "Fragoso" => Some(3),
+            "Raiz da Serra" => Some(4),
+            _ => None,
+        };
+        assert_eq!(
+            resolver_condicao(
+                "CompanyTerritoryConnectedToCity({Fragoso}) and GameYearMonth<=185406",
+                id
+            )
+            .unwrap(),
+            "CompanyTerritoryConnectedToCity(3) and GameYearMonth<=185406"
+        );
+        assert_eq!(
+            resolver_condicao("A({Raiz da Serra})+B({Fragoso})", id).unwrap(),
+            "A(4)+B(3)"
+        );
+        assert!(resolver_condicao("A({Petrópolis})", id).is_err());
+        assert!(resolver_condicao("A({Fragoso", id).is_err());
+        assert_eq!(
+            resolver_condicao("GameYear>=1857", id).unwrap(),
+            "GameYear>=1857"
+        );
     }
 
     #[test]

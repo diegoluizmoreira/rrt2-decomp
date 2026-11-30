@@ -26,7 +26,9 @@ fn main() -> anyhow::Result<()> {
 
     println!("== locomotivas (índice, anos, mph, potência, preço, tipo, nome)");
     for (i, e) in data.engines.iter().enumerate() {
-        if a.ano.is_some_and(|y| !(e.first_year <= y && y <= e.last_year)) {
+        if a.ano
+            .is_some_and(|y| !(e.first_year <= y && y <= e.last_year))
+        {
             continue;
         }
         let id = u32::from(data.image.u16(0x0055_34f4 + 2 * i as u32));
@@ -45,6 +47,17 @@ fn main() -> anyhow::Result<()> {
     println!("== cargas");
     for c in 0..rt2_sim::cargo::CARGO_COUNT as u32 {
         print!("{c}:{}  ", lng.table_entry("CARGO_TYPES", c).unwrap_or("?"));
+    }
+    println!();
+    println!("== formas do editor (shape -> tipo de prédio: nome)");
+    for shape in 24..122usize {
+        let ty = rt2_sim::tilemark::shape_type(&data.image, shape);
+        let id = if ty >= 38 {
+            3010 + u32::from(ty) - 38
+        } else {
+            920 + u32::from(ty)
+        };
+        print!("{shape}->{ty}:{}  ", lng.get(id).unwrap_or("?"));
     }
     println!();
     println!("== tabelas do LNG");

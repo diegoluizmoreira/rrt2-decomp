@@ -1950,6 +1950,8 @@ mod editor_panel_tests;
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]
+mod fdb_maua_tests;
+#[cfg(test)]
 mod fin_tests;
 #[cfg(test)]
 mod groupa_tests;

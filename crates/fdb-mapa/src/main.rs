@@ -165,6 +165,7 @@ fn main() -> anyhow::Result<()> {
     // 5. Territórios: o 1º renomeia o território do modelo; os outros são pintados por caixa.
     let terrs = w.editor_territories();
     let mut base = terrs.first().context("modelo sem território")?.clone();
+    let mut ids_terr: Vec<(String, u8)> = Vec::new();
     for (i, t) in r.territorios.iter().enumerate() {
         let id = if i == 0 {
             base.name = t.nome.clone();
@@ -175,6 +176,7 @@ fn main() -> anyhow::Result<()> {
             w.editor_territory_add(&t.nome)
                 .map_err(|e| anyhow::anyhow!("território {}: {e:?}", t.nome))?
         };
+        ids_terr.push((t.nome.clone(), id));
         if let (Some(n), Some(s), Some(o), Some(l)) = (t.norte, t.sul, t.oeste, t.leste) {
             let mut pintados = 0;
             for y in 0..hi {
@@ -191,6 +193,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     // 6. Lugares (na terra mais próxima, se o ponto cair na água).
+    let mut ids_lugar: Vec<(String, u16)> = Vec::new();
     for l in &r.lugares {
         let kind = match l.tipo.as_str() {
             "cidade" => PlaceKind::City,
@@ -214,6 +217,12 @@ fn main() -> anyhow::Result<()> {
         let id = w
             .editor_place_add(x, y, kind, &l.nome)
             .map_err(|e| anyhow::anyhow!("{}: {e:?}", l.nome))?;
+        ids_lugar.push((l.nome.clone(), id));
+        if let (Some(t), Some(mut p)) = (l.tamanho, w.editor_place(id)) {
+            p.size = t.min(4);
+            w.editor_place_set(&p)
+                .map_err(|e| anyhow::anyhow!("{}: {e:?}", l.nome))?;
+        }
         let lido = w.editor_place(id).map(|p| p.name).unwrap_or_default();
         println!(
             "lugar {:<20} tile ({x:>3},{y:>3}) alt {:>5.0} m  nome gravado/lido: {lido:?}{}",
@@ -227,11 +236,40 @@ fn main() -> anyhow::Result<()> {
         );
     }
 
+    // 6b. Indústrias do cenário (na primeira posição livre perto da coordenada).
+    if let Some(c) = &r.cenario {
+        for ind in &c.industrias {
+            let (x0, y0) = m
+                .tile(ind.lat, ind.lon)
+                .with_context(|| format!("{} fora do recorte", ind.nome))?;
+            let pos = (0..=8).find_map(|rr: i32| {
+                (-rr..=rr)
+                    .flat_map(|dy| (-rr..=rr).map(move |dx| (x0 + dx, y0 + dy)))
+                    .find(|&(x, y)| w.editor_can_build(x, y, ind.forma))
+            });
+            match pos {
+                Some((x, y)) => {
+                    let b = w
+                        .editor_build(x, y, ind.forma, 0)
+                        .map_err(|e| anyhow::anyhow!("{}: {e:?}", ind.nome))?;
+                    println!(
+                        "indústria {:<24} forma {:>3} tile ({x:>3},{y:>3}) id {b}",
+                        ind.nome, ind.forma
+                    );
+                }
+                None => println!("indústria {}: SEM LUGAR (forma {})", ind.nome, ind.forma),
+            }
+        }
+    }
+
     // 7. Ano e gravação (como editor_write do jogo). `World::to_save` reescreve a data a partir do
     // relógio do mundo, então o ano vai no save final.
     w.editor_recompute();
     let mut s = w.to_save();
     editor::set_start_year(&mut s, m.ano_inicial);
+    if let Some(c) = &r.cenario {
+        cenario(&mut s, c, &data, &ids_lugar, &ids_terr)?;
+    }
     rt2_sim::editor_opts::refresh_player_summary(&mut s);
     editor::refresh_preview(&mut s);
     let bytes = s.to_bytes();
@@ -257,5 +295,69 @@ fn main() -> anyhow::Result<()> {
         w2.editor_places().len(),
         editor::start_year(&relido)
     );
+    Ok(())
+}
+
+/// Locomotivas liberadas, portos, descrição e regras do cenário, aplicados ao save final.
+fn cenario(
+    s: &mut Save,
+    c: &fdb_mapa::Cenario,
+    data: &GameData,
+    lugares: &[(String, u16)],
+    terrs: &[(String, u8)],
+) -> anyhow::Result<()> {
+    use rt2_sim::editor_opts as opts;
+    use rt2_sim::scenario::rule::{MessageKind, Rule};
+
+    editor::set_map_description(s, &c.descricao);
+    for e in 0..data.engines.len() {
+        opts::set_engine_allowed(s, e, c.locomotivas.contains(&e));
+    }
+    println!("locomotivas liberadas: {:?}", c.locomotivas);
+    for p in &c.portos {
+        opts::set_port_annual(s, p.linha, p.anual);
+        opts::set_port_supplied(s, p.linha, p.fornece.unwrap_or(opts::NO_CARGO));
+        if !p.anual {
+            opts::set_port_demanded(s, p.linha, p.demanda.unwrap_or(opts::NO_CARGO));
+        }
+        opts::set_port_quantity(s, p.linha, p.quantidade);
+        println!("porto linha {}: {:?}", p.linha, opts::port(s, p.linha));
+    }
+    let id_lugar = |n: &str| lugares.iter().find(|(x, _)| x == n).map(|(_, i)| *i);
+    for rr in &c.regras {
+        let cond = fdb_mapa::resolver_condicao(&rr.condicao, id_lugar)?;
+        let mut regra = Rule::from_condition(&cond, rr.gatilho)
+            .map_err(|e| anyhow::anyhow!("regra {:?}: {e:?} em {cond:?}", rr.titulo))?;
+        regra.title = rr.titulo.clone();
+        regra.message = rr.mensagem.clone();
+        regra.once = rr.uma_vez;
+        regra.message_kind = if rr.jornal {
+            MessageKind::Newspaper
+        } else {
+            MessageKind::Dialog
+        };
+        if rr.por_empresa {
+            regra.per_company = true;
+            regra.human_companies = true;
+            regra.ai_companies = false;
+        }
+        if let Some(t) = &rr.territorio {
+            let id = terrs
+                .iter()
+                .find(|(n, _)| n == t)
+                .map(|(_, i)| *i)
+                .with_context(|| format!("regra {:?}: território {t:?}", rr.titulo))?;
+            regra.per_territory = true;
+            regra.territory_filter = i16::from(id);
+        }
+        for &[e, v] in &rr.efeitos {
+            let e = usize::try_from(e).context("efeito negativo")?;
+            anyhow::ensure!(e < regra.effects[0].len(), "efeito {e} fora da tabela");
+            regra.effects[0][e] = i8::try_from(v).context("valor de efeito fora de -128..127")?;
+        }
+        regra.permanent[0] = true;
+        println!("regra {:<28} gatilho {} {:?}", rr.titulo, rr.gatilho, cond);
+        s.rules.push(regra.to_file());
+    }
     Ok(())
 }
