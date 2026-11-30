@@ -1226,3 +1226,112 @@ fn maua_com_dois_trens_ate_a_raiz_da_serra_termina_com_ouro() {
     eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
     assert_eq!(fim, 3, "terminou com ouro");
 }
+
+/// Capítulo 5 ("O café do Oeste", `FDB_PAULISTA_MP2`): estação em Jundiaí junto aos armazéns da
+/// SPR e em Campinas junto à fazenda; trilho e um trem até o fim de 1876 (D-073, D-077).
+#[test]
+fn paulista_jundiai_campinas_com_trem_termina_com_medalha() {
+    let Some(mut s) = state_de("FDB_PAULISTA_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_PAULISTA_MP2 missing; skipping");
+        return;
+    };
+    assert_eq!(s.date_ym().0, 1870, "o capítulo começa em 1870");
+    s.found_with_defaults("Companhia Paulista");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let capital = caixa(&s);
+    let (jx, jy) = place(&s, "Jundiaí");
+    let (cx, cy) = place(&s, "Campinas");
+    let jundiai = station_near(&mut s, jx + 2, jy + 1);
+    let campinas = station_near(&mut s, cx - 1, cy + 1);
+    let apos_estacoes = caixa(&s);
+    assert!(s.show_tool("track", Some(jundiai), Some(campinas)));
+    let plano = game(&s).build.plan.clone().expect("plano");
+    assert!(plano.error.is_none(), "{:?}", plano.error);
+    s.apply_tool();
+    eprintln!(
+        "capital {capital:.0}; estações {:.0}; trilho {:.0}; sobra {:.0}",
+        capital - apos_estacoes,
+        apos_estacoes - caixa(&s),
+        caixa(&s)
+    );
+    for e in oferta_das_estacoes(&s) {
+        eprintln!("{e}");
+    }
+    let (cargas, fim) = operar_com_um_trem(&mut s, co, (1877, 1));
+    eprintln!(
+        "fim em {:?}: estado {fim}; cargas {cargas}; var1 {}",
+        s.date_ym(),
+        company_var1(&s)
+    );
+    assert_eq!(company_var1(&s), 1, "a regra da inauguração disparou");
+    assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
+}
+
+/// Capítulo 5, ouro: Jundiaí–Campinas no início, segundo trem em 1871 e, em 1874, a extensão por
+/// Americana e Limeira até Rio Claro, paga com o lucro e uma debênture (D-075, D-077).
+#[test]
+fn paulista_em_etapas_ate_rio_claro_termina_com_ouro() {
+    let Some(mut s) = state_de("FDB_PAULISTA_MP2", None) else {
+        eprintln!("RT2_DIR / FDB_PAULISTA_MP2 missing; skipping");
+        return;
+    };
+    s.found_with_defaults("Companhia Paulista");
+    while s.has_dialog() {
+        s.close_dialog();
+    }
+    let co = bt::human_company(game(&s).world.save_ref().unwrap()).expect("empresa");
+    let caixa = |s: &AppState| bt::cash(game(s).world.save_ref().unwrap(), co);
+    let (jx, jy) = place(&s, "Jundiaí");
+    let (cx, cy) = place(&s, "Campinas");
+    let jundiai = station_near(&mut s, jx + 2, jy + 1);
+    let campinas = station_near(&mut s, cx - 1, cy + 1);
+    assert!(s.show_tool("track", Some(jundiai), Some(campinas)));
+    s.apply_tool();
+    let ligar = |s: &mut AppState, de: (i32, i32), nome: &str| -> (i32, i32) {
+        let (x, y) = place(s, nome);
+        // Em Limeira, ao sul da vila: no centro a estação fica cercada pelas casas.
+        let dy = if nome == "Limeira" { 3 } else { 0 };
+        let e = station_near(s, x, y + dy);
+        let antes = caixa(s);
+        assert!(s.show_tool("track", Some(de), Some(e)));
+        let plano = game(s).build.plan.clone().expect("plano");
+        assert!(plano.error.is_none(), "{nome}: {:?}", plano.error);
+        s.apply_tool();
+        eprintln!(
+            "trilho até {nome}: {:.0}; caixa {:.0}",
+            antes - caixa(s),
+            caixa(s)
+        );
+        e
+    };
+    let mut segundo = false;
+    let mut estendido = false;
+    let (cargas, fim) = operar_com_um_trem_e(&mut s, co, (1877, 1), |s| {
+        if !segundo && s.date_ym() >= (1871, 1) {
+            s.open_train_buy();
+            assert!(s.build_dialog_activated(super::build_dialogs::A_TB_OK));
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            segundo = true;
+        }
+        if !estendido && s.date_ym() >= (1874, 1) {
+            s.fin_act(super::dialogs::fin::FinAct::Bond, co);
+            let _ = s.fin_activated(super::dialogs::fin::A_FIN_OK);
+            while s.has_dialog() {
+                s.close_dialog();
+            }
+            let americana = ligar(s, campinas, "Americana");
+            let limeira = ligar(s, americana, "Limeira");
+            ligar(s, limeira, "Rio Claro");
+            estendido = true;
+        }
+    });
+    eprintln!("fim em {:?}: estado {fim}; cargas {cargas}", s.date_ym());
+    assert!(estendido, "a extensão foi construída");
+    assert_eq!(fim, 3, "terminou com ouro");
+}
