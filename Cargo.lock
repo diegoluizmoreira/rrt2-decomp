@@ -789,6 +789,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fdb-mods"
+version = "0.6.0"
+dependencies = [
+ "rt2-sim",
+ "toml",
+]
+
+[[package]]
 name = "fdeflate"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2424,6 +2432,7 @@ dependencies = [
  "anyhow",
  "clap",
  "dirs",
+ "fdb-mods",
  "jiff",
  "png 0.17.16",
  "pollster 1.0.1",

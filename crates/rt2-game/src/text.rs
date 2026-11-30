@@ -16,6 +16,10 @@ pub struct Texts {
     locale: String,
     /// The `[app]` table of the current language (empty for English).
     app: std::collections::BTreeMap<u32, String>,
+    /// Ferrovias do Brasil: textos LNG trocados por um pacote de mods (nomes de locomotiva);
+    /// valem em qualquer idioma.
+    #[cfg(feature = "brasil")]
+    extra: std::collections::BTreeMap<u32, String>,
 }
 
 /// Known ids (`docs/formats/lng.md`; checked against the shipped `default2.lng`).
@@ -63,6 +67,8 @@ impl Texts {
             locales,
             locale: crate::locales::ENGLISH.to_owned(),
             app: Default::default(),
+            #[cfg(feature = "brasil")]
+            extra: Default::default(),
         };
         t.set_locale(locale);
         t
@@ -153,11 +159,21 @@ impl Texts {
 
     /// The LNG string `id`, else `fallback` (an English placeholder).
     pub fn get(&self, id: u32, fallback: &str) -> String {
+        #[cfg(feature = "brasil")]
+        if let Some(s) = self.extra.get(&id) {
+            return s.clone();
+        }
         self.lng
             .as_ref()
             .and_then(|l| l.get(id))
             .unwrap_or(fallback)
             .to_owned()
+    }
+
+    /// Ferrovias do Brasil: mostra `texto` no lugar do texto LNG `id`, em qualquer idioma.
+    #[cfg(feature = "brasil")]
+    pub fn sobrepor(&mut self, id: u32, texto: String) {
+        self.extra.insert(id, texto);
     }
 
     /// Entry `index` of the named LNG table (`;tNAME_0` markers, lng.md), else `fallback`.

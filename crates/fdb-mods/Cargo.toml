@@ -1,0 +1,14 @@
+[package]
+name = "fdb-mods"
+description = "Ferrovias do Brasil: aplica pacotes de mod (TOML do rt2-sim) às tabelas do jogo e devolve os nomes próprios a mostrar"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rt2-sim.workspace = true
+toml = "0.8"
+
+[lints]
+workspace = true

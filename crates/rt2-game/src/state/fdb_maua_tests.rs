@@ -20,6 +20,11 @@ const GAME_OVER: u32 = 0x0057_3d70;
 const COMPANY_VAR1: usize = 0x4219;
 
 fn state() -> Option<AppState> {
+    state_com_mods(None)
+}
+
+/// Como [`state`], com o pacote de mods `mods` (feature `brasil`) aplicado ao carregar as tabelas.
+fn state_com_mods(#[allow(unused_variables)] mods: Option<PathBuf>) -> Option<AppState> {
     let install = std::env::var_os("RT2_DIR")
         .map(PathBuf::from)
         .filter(|p| p.join("RT2_PLAT.EXE").is_file())?;
@@ -40,6 +45,10 @@ fn state() -> Option<AppState> {
         viewport: (1920, 1080),
     };
     let mut s = AppState::new(init);
+    #[cfg(feature = "brasil")]
+    {
+        s.mods = mods;
+    }
     s.start(&mapa).ok()?;
     while s.has_dialog() {
         s.close_dialog();
@@ -461,4 +470,67 @@ fn com_trem_a_linha_opera_e_o_cenario_termina_com_medalha() {
     );
     assert!(company_loads(&s) > 0, "o trem transportou cargas");
     assert!((1..=3).contains(&fim), "terminou com medalha: {fim}");
+}
+
+/// Feature `brasil`: um pacote de mods renomeia a locomotiva 4 ("4-2-0 Prussian") para
+/// "Baroneza", e o nome aparece no diálogo de compra de trem; sem o pacote, o nome é o do jogo.
+#[cfg(feature = "brasil")]
+#[test]
+fn pacote_de_mods_renomeia_a_locomotiva_no_dialogo_de_compra() {
+    let pasta = std::env::temp_dir().join(format!("fdb-mods-maua-{}", std::process::id()));
+    std::fs::create_dir_all(&pasta).unwrap();
+    std::fs::write(
+        pasta.join("10-baroneza.toml"),
+        "[[engines]]\nid = 4\nname = \"Baroneza\"\n",
+    )
+    .unwrap();
+    let rotulos = |mods: Option<PathBuf>| -> Option<(String, Vec<String>)> {
+        let mut s = state_com_mods(mods)?;
+        let nome = {
+            let data = s.data.as_ref().expect("tabelas carregadas");
+            s.engine_name(data, 4)
+        };
+        // O cenário só libera a locomotiva 4: o diálogo de compra a lista (pede 2 estações).
+        s.found_with_defaults("Imperial Companhia");
+        while s.has_dialog() {
+            s.close_dialog();
+        }
+        let (mx, my) = place(&s, "Mauá");
+        let (fx, fy) = place(&s, "Fragoso");
+        station_near(&mut s, mx, my + 2);
+        station_near(&mut s, fx - 2, fy + 3);
+        s.open_train_buy();
+        assert!(
+            matches!(game(&s).dialogs.last(), Some(Dialog::TrainBuy { .. })),
+            "o diálogo de compra abriu"
+        );
+        s.update(0.0);
+        let labels =
+            s.ui.draw_order()
+                .into_iter()
+                .filter_map(|(_, id)| match &s.ui.node(id).kind {
+                    rt2_ui::Kind::Label { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect();
+        Some((nome, labels))
+    };
+    let Some((com, rot_com)) = rotulos(Some(pasta.clone())) else {
+        std::fs::remove_dir_all(&pasta).ok();
+        eprintln!("skipping: sem RT2_DIR ou FDB_MAUA_MP2");
+        return;
+    };
+    let (sem, rot_sem) = rotulos(None).unwrap();
+    std::fs::remove_dir_all(&pasta).ok();
+    assert_eq!(com, "Baroneza");
+    assert_ne!(sem, "Baroneza");
+    assert!(
+        rot_com.iter().any(|t| t.contains("Baroneza")),
+        "o diálogo de compra mostra o nome do mod: {rot_com:?}"
+    );
+    assert!(
+        rot_sem.iter().any(|t| t.contains(&sem)) && !rot_sem.iter().any(|t| t.contains("Baroneza")),
+        "sem o pacote, o nome do jogo: {rot_sem:?}"
+    );
+    eprintln!("locomotiva 4: sem mods \"{sem}\", com o pacote \"{com}\"");
 }

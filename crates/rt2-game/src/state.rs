@@ -253,6 +253,10 @@ pub struct AppState {
     pub(crate) texts: Texts,
     binds: Bindings,
     data: Option<GameData>,
+    /// Ferrovias do Brasil: pasta do pacote de mods aplicado quando as tabelas são carregadas
+    /// (`FDB_MODS`); `None` = tabelas do executável sem mudança.
+    #[cfg(feature = "brasil")]
+    pub(crate) mods: Option<PathBuf>,
     vehicle_names: Arc<Vec<String>>,
     /// Live layer update for the renderer: (frame, reset interpolation).
     pending_live: Option<(LiveFrame, bool)>,
@@ -355,6 +359,8 @@ impl AppState {
             texts,
             binds,
             data: None,
+            #[cfg(feature = "brasil")]
+            mods: std::env::var_os("FDB_MODS").map(PathBuf::from),
             vehicle_names: Arc::default(),
             pending_live: None,
             live_alpha: 1.0,
@@ -1533,7 +1539,23 @@ impl AppState {
                 })
                 .collect();
             self.vehicle_names = Arc::new(names);
-            self.data = Some(GameData::load(&exe).context("loading the data tables")?);
+            #[allow(unused_mut)]
+            let mut data = GameData::load(&exe).context("loading the data tables")?;
+            #[cfg(feature = "brasil")]
+            if let Some(pasta) = &self.mods {
+                let r = fdb_mods::aplicar_pasta(&mut data, pasta)
+                    .map_err(|e| anyhow::anyhow!("mods do Ferrovias do Brasil: {e}"))?;
+                eprintln!(
+                    "fdb-mods: {} arquivo(s) de {}, {} nome(s)",
+                    r.arquivos.len(),
+                    pasta.display(),
+                    r.nomes.len()
+                );
+                for (id, nome) in r.nomes {
+                    self.texts.sobrepor(id, nome);
+                }
+            }
+            self.data = Some(data);
         }
         Ok(self.data.as_ref().expect("just loaded"))
     }
