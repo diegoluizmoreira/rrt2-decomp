@@ -776,6 +776,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fdb-mapa"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "flate2",
+ "rt2-formats",
+ "rt2-sim",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "fdeflate"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

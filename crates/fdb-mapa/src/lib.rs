@@ -1,0 +1,365 @@
+//! Ferrovias do Brasil — geração de mapas de cenário a partir de relevo real.
+//!
+//! Pipeline (tudo pela API pública do editor do motor, sem tocar nos crates do upstream):
+//! SRTM `.hgt` → reamostragem nos cantos do mapa → imagem PCX de cinza (formato do diálogo
+//! *From Image* do editor) → `World::editor_import_image` → pintura de água/mangue/floresta →
+//! lugares e territórios → `.MP2`.
+
+use serde::Deserialize;
+
+// ---- receita ---------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct Receita {
+    pub mapa: Mapa,
+    pub relevo: Relevo,
+    pub pintura: Pintura,
+    #[serde(default, rename = "lugar")]
+    pub lugares: Vec<Lugar>,
+    #[serde(default, rename = "territorio")]
+    pub territorios: Vec<Territorio>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Mapa {
+    pub nome: String,
+    pub ano_inicial: u16,
+    pub norte: f64,
+    pub sul: f64,
+    pub oeste: f64,
+    pub leste: f64,
+    pub largura: usize,
+    pub altura: usize,
+    pub metros_por_unidade: f64,
+    pub escala_importacao: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Relevo {
+    pub arquivo: String,
+    pub lat_norte: f64,
+    pub lon_oeste: f64,
+    pub amostras: usize,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Pintura {
+    pub mangue_ate_m: f64,
+    pub mangue_distancia_tiles: i32,
+    pub floresta_acima_m: f64,
+    pub floresta_rampa_min: f64,
+    pub tipo_arvore: u8,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Lugar {
+    pub nome: String,
+    pub tipo: String,
+    pub lat: f64,
+    pub lon: f64,
+    #[serde(default)]
+    pub nota: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Territorio {
+    pub nome: String,
+    pub norte: Option<f64>,
+    pub sul: Option<f64>,
+    pub oeste: Option<f64>,
+    pub leste: Option<f64>,
+}
+
+impl Receita {
+    pub fn ler(texto: &str) -> anyhow::Result<Receita> {
+        let r: Receita = toml::from_str(texto)?;
+        let m = &r.mapa;
+        anyhow::ensure!(m.norte > m.sul && m.leste > m.oeste, "recorte invertido");
+        anyhow::ensure!(
+            (20..=500).contains(&m.largura) && (20..=500).contains(&m.altura),
+            "o editor aceita 20..500 tiles por lado (editor_modals.rs)"
+        );
+        anyhow::ensure!(
+            !m.largura.is_multiple_of(2),
+            "largura ímpar: a imagem de alturas (largura + 1) precisa ter largura par"
+        );
+        anyhow::ensure!((1700..=2100).contains(&m.ano_inicial), "ano 1700..2100");
+        anyhow::ensure!(m.metros_por_unidade > 0.0, "metros_por_unidade > 0");
+        Ok(r)
+    }
+}
+
+impl Mapa {
+    /// Latitude/longitude do canto `(x, y)` (0..=largura, 0..=altura); y cresce para o sul.
+    pub fn canto(&self, x: f64, y: f64) -> (f64, f64) {
+        let lat = self.norte - y * (self.norte - self.sul) / self.altura as f64;
+        let lon = self.oeste + x * (self.leste - self.oeste) / self.largura as f64;
+        (lat, lon)
+    }
+
+    /// Tile que contém `(lat, lon)`, se dentro do recorte.
+    pub fn tile(&self, lat: f64, lon: f64) -> Option<(i32, i32)> {
+        let x = (lon - self.oeste) / (self.leste - self.oeste) * self.largura as f64;
+        let y = (self.norte - lat) / (self.norte - self.sul) * self.altura as f64;
+        let (x, y) = (x.floor() as i32, y.floor() as i32);
+        (x >= 0 && y >= 0 && (x as usize) < self.largura && (y as usize) < self.altura)
+            .then_some((x, y))
+    }
+
+    /// Lado aproximado do tile em metros (leste-oeste, norte-sul) na latitude média.
+    pub fn metros_por_tile(&self) -> (f64, f64) {
+        let lat = (self.norte + self.sul) / 2.0;
+        let m_grau = 111_320.0;
+        (
+            (self.leste - self.oeste) * m_grau * lat.to_radians().cos() / self.largura as f64,
+            (self.norte - self.sul) * m_grau / self.altura as f64,
+        )
+    }
+}
+
+// ---- relevo SRTM -----------------------------------------------------------------------------
+
+/// Bloco SRTM (`.hgt`): `n × n` amostras i16 big-endian, linha 0 = borda norte.
+pub struct Srtm {
+    pub n: usize,
+    pub lat_norte: f64,
+    pub lon_oeste: f64,
+    pub alt: Vec<i16>,
+}
+
+/// Valor de vazio do SRTM.
+pub const VAZIO: i16 = -32768;
+
+impl Srtm {
+    pub fn de_bytes(raw: &[u8], n: usize, lat_norte: f64, lon_oeste: f64) -> anyhow::Result<Srtm> {
+        anyhow::ensure!(raw.len() == n * n * 2, "tamanho {} ≠ {n}²·2", raw.len());
+        let alt = raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_be_bytes(*b))
+            .collect();
+        Ok(Srtm {
+            n,
+            lat_norte,
+            lon_oeste,
+            alt,
+        })
+    }
+
+    fn em(&self, lin: usize, col: usize) -> f64 {
+        let v = self.alt[lin.min(self.n - 1) * self.n + col.min(self.n - 1)];
+        if v == VAZIO { 0.0 } else { f64::from(v) }
+    }
+
+    /// Altitude (m) por interpolação bilinear; fora do bloco → erro.
+    pub fn altitude(&self, lat: f64, lon: f64) -> anyhow::Result<f64> {
+        let passo = 1.0 / (self.n - 1) as f64;
+        let lin = (self.lat_norte - lat) / passo;
+        let col = (lon - self.lon_oeste) / passo;
+        let lim = (self.n - 1) as f64;
+        anyhow::ensure!(
+            (0.0..=lim).contains(&lin) && (0.0..=lim).contains(&col),
+            "({lat}, {lon}) fora do bloco SRTM"
+        );
+        let (l0, c0) = (lin.floor() as usize, col.floor() as usize);
+        let (fl, fc) = (lin - l0 as f64, col - c0 as f64);
+        let a = self.em(l0, c0) * (1.0 - fc) + self.em(l0, c0 + 1) * fc;
+        let b = self.em(l0 + 1, c0) * (1.0 - fc) + self.em(l0 + 1, c0 + 1) * fc;
+        Ok(a * (1.0 - fl) + b * fl)
+    }
+}
+
+/// Altitudes (m) dos `(largura + 1) × (altura + 1)` cantos do mapa, linha a linha.
+pub fn altitudes_dos_cantos(m: &Mapa, dem: &Srtm) -> anyhow::Result<Vec<f64>> {
+    let mut out = Vec::with_capacity((m.largura + 1) * (m.altura + 1));
+    for y in 0..=m.altura {
+        for x in 0..=m.largura {
+            let (lat, lon) = m.canto(x as f64, y as f64);
+            out.push(dem.altitude(lat, lon)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Pixel da imagem de alturas para uma altitude: o importador faz `h = (p − 1) · escala/100`;
+/// queremos `h = metros / metros_por_unidade`, e mar (≤ 0 m) abaixo de terra (p = 0).
+pub fn pixel(metros: f64, m: &Mapa) -> u8 {
+    if metros <= 0.0 {
+        return 0;
+    }
+    let unidades = metros / m.metros_por_unidade;
+    let p = 1.0 + unidades * 100.0 / f64::from(m.escala_importacao);
+    p.round().clamp(1.0, 255.0) as u8
+}
+
+// ---- PCX -------------------------------------------------------------------------------------
+
+/// PCX de 8 bits, 1 plano, paleta de cinza (o que o diálogo *From Image* lê: RLE, marcador
+/// `0x0C` e 768 bytes de paleta; luminância = (R+G+B)/3 = o próprio valor).
+pub fn pcx_cinza(largura: usize, altura: usize, px: &[u8]) -> Vec<u8> {
+    assert_eq!(px.len(), largura * altura);
+    assert!(
+        largura.is_multiple_of(2),
+        "largura par: o leitor usa stride = (xmax + 2) & !1"
+    );
+    let mut out = vec![0u8; 128];
+    out[0] = 10; // fabricante ZSoft
+    out[1] = 5; // versão 3.0
+    out[2] = 1; // RLE
+    out[3] = 8; // bits por pixel
+    let put16 =
+        |o: &mut Vec<u8>, at: usize, v: u16| o[at..at + 2].copy_from_slice(&v.to_le_bytes());
+    put16(&mut out, 8, (largura - 1) as u16); // xmax
+    put16(&mut out, 10, (altura - 1) as u16); // ymax
+    put16(&mut out, 12, 72);
+    put16(&mut out, 14, 72);
+    out[65] = 1; // planos
+    put16(&mut out, 66, largura as u16); // bytes por linha
+    put16(&mut out, 68, 2); // paleta de cinza
+    for linha in px.chunks_exact(largura) {
+        let mut i = 0;
+        while i < linha.len() {
+            let v = linha[i];
+            let mut n = 1;
+            while i + n < linha.len() && linha[i + n] == v && n < 63 {
+                n += 1;
+            }
+            if n > 1 || v >= 0xC0 {
+                out.push(0xC0 | n as u8);
+            }
+            out.push(v);
+            i += n;
+        }
+    }
+    out.push(0x0C);
+    for v in 0..=255u8 {
+        out.extend_from_slice(&[v, v, v]);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mapa() -> Mapa {
+        Mapa {
+            nome: "t".into(),
+            ano_inicial: 1852,
+            norte: -22.0,
+            sul: -23.0,
+            oeste: -44.0,
+            leste: -43.0,
+            largura: 99,
+            altura: 100,
+            metros_por_unidade: 2.0,
+            escala_importacao: 200,
+        }
+    }
+
+    #[test]
+    fn cantos_e_tiles_vao_do_noroeste_ao_sudeste() {
+        let m = mapa();
+        assert_eq!(m.canto(0.0, 0.0), (-22.0, -44.0));
+        assert_eq!(m.canto(99.0, 100.0), (-23.0, -43.0));
+        assert_eq!(m.tile(-22.001, -43.999), Some((0, 0)));
+        assert_eq!(m.tile(-22.999, -43.001), Some((98, 99)));
+        assert_eq!(m.tile(-21.9, -43.5), None);
+        let (ex, ny) = m.metros_por_tile();
+        assert!((ny - 1113.2).abs() < 1.0 && ex < ny);
+    }
+
+    #[test]
+    fn srtm_interpola_e_trata_vazio() {
+        // 3x3: linha norte 0,10,20; meio 0,VAZIO,0; sul 30,30,30.
+        let v: [i16; 9] = [0, 10, 20, 0, VAZIO, 0, 30, 30, 30];
+        let raw: Vec<u8> = v.iter().flat_map(|x| x.to_be_bytes()).collect();
+        let d = Srtm::de_bytes(&raw, 3, -22.0, -44.0).unwrap();
+        assert_eq!(d.altitude(-22.0, -44.0).unwrap(), 0.0);
+        assert_eq!(d.altitude(-22.0, -43.5).unwrap(), 10.0);
+        assert_eq!(d.altitude(-22.0, -43.75).unwrap(), 5.0);
+        assert_eq!(d.altitude(-22.5, -43.5).unwrap(), 0.0); // vazio = 0
+        assert_eq!(d.altitude(-23.0, -43.0).unwrap(), 30.0);
+        assert!(d.altitude(-23.1, -43.0).is_err());
+        assert!(Srtm::de_bytes(&raw[..10], 3, 0.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn pixel_inverte_a_formula_do_importador() {
+        let m = mapa();
+        assert_eq!(pixel(-5.0, &m), 0);
+        assert_eq!(pixel(0.0, &m), 0);
+        // 1 m -> 0,5 u -> p = 1,25 -> 1 -> h = 0: terra no nível do mar.
+        assert_eq!(pixel(1.0, &m), 1);
+        // 800 m -> 400 u -> p = 201 -> h = (201-1)*2 = 400.
+        assert_eq!(pixel(800.0, &m), 201);
+        assert_eq!(pixel(5000.0, &m), 255);
+    }
+
+    #[test]
+    fn pcx_e_lido_pelo_importador_do_motor() {
+        let (w, h) = (6, 3);
+        let px: Vec<u8> = vec![
+            0, 0, 0, 0, 200, 200, // corrida e valor >= 0xC0
+            1, 2, 3, 4, 5, 6, //
+            255, 255, 255, 255, 255, 255,
+        ];
+        let raw = pcx_cinza(w, h, &px);
+        let img = rt2_sim::editor_pcx::Pcx::parse(&raw).unwrap();
+        assert_eq!(img.stride, w);
+        assert_eq!(img.rows, h);
+        assert_eq!(img.planes.len(), 1);
+        assert_eq!(img.planes[0], px);
+        // Paleta de cinza: luminância (R+G+B)/3 = o próprio índice.
+        let pal = img.palette.unwrap();
+        assert_eq!(&pal[200 * 3..200 * 3 + 3], &[200, 200, 200]);
+        // E as alturas que o importador tira dela (escala 200%): h = (p - 1) * 2.
+        let alt = rt2_sim::editor_pcx::heights(
+            &rt2_sim::editor_pcx::Pcx::parse(&raw).unwrap(),
+            w - 1,
+            h - 1,
+            200,
+        );
+        assert_eq!(alt[0], -2); // p = 0 -> mar
+        assert_eq!(alt[w + 1], 2); // p = 2
+        assert_eq!(alt[2 * w + 3], 508); // p = 255
+    }
+
+    #[test]
+    fn receita_rejeita_largura_par_e_recorte_invertido() {
+        let base = r#"
+[mapa]
+nome = "x"
+ano_inicial = 1852
+norte = -22.0
+sul = -23.0
+oeste = -44.0
+leste = -43.0
+largura = 99
+altura = 100
+metros_por_unidade = 2.0
+escala_importacao = 200
+[relevo]
+arquivo = "a"
+lat_norte = -22.0
+lon_oeste = -44.0
+amostras = 3601
+[pintura]
+mangue_ate_m = 4
+mangue_distancia_tiles = 3
+floresta_acima_m = 40
+floresta_rampa_min = 0.04
+tipo_arvore = 1
+[[lugar]]
+nome = "Magé"
+tipo = "cidade"
+lat = -22.5
+lon = -43.5
+"#;
+        let r = Receita::ler(base).unwrap();
+        assert_eq!(r.lugares[0].nome, "Magé");
+        assert!(Receita::ler(&base.replace("largura = 99", "largura = 98")).is_err());
+        assert!(Receita::ler(&base.replace("norte = -22.0", "norte = -24.0")).is_err());
+    }
+}

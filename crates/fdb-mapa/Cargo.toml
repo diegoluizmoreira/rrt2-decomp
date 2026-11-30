@@ -1,0 +1,23 @@
+[package]
+name = "fdb-mapa"
+description = "Ferrovias do Brasil: gera mapas de cenário (.MP2) a partir de relevo real (SRTM) e de uma receita TOML, pelo editor do motor"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "fdb-mapa"
+path = "src/main.rs"
+
+[dependencies]
+rt2-formats.workspace = true
+rt2-sim.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+flate2 = "1"
+
+[lints]
+workspace = true
